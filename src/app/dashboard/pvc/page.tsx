@@ -140,6 +140,7 @@ export default function PVCPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`persistentvolumeclaims:${namespace}`}
+        pageSizeStorageKey="persistentvolumeclaims"
         filterPlaceholder="Filter PersistentVolumeClaims..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

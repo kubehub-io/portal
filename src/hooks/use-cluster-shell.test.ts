@@ -139,6 +139,7 @@ describe("useClusterShell sandbox lifecycle", () => {
     await waitFor(() => expect(result.current.phase).toBe("ready"))
 
     expect(result.current.podName).toBe("portal-shell-alice")
+    expect(result.current.isolation).toBe("gvisor")
     expect(api.requests.some(({ url }) => url.includes("shell-config-alice"))).toBe(true)
     const body = api.postBody()
     expect(body.metadata).toMatchObject({ name: "portal-shell-alice", namespace: "agent-sandbox" })
@@ -163,6 +164,7 @@ describe("useClusterShell sandbox lifecycle", () => {
     const { result, unmount } = renderHook(() => useClusterShell())
     await act(async () => { await result.current.start() })
     await waitFor(() => expect(result.current.phase).toBe("ready"))
+    expect(result.current.isolation).toBe("usernamespace")
 
     // No StorageClass is created by the portal; the admin's choice is used as-is.
     expect(api.postsTo("/apis/storage.k8s.io/v1/storageclasses")).toHaveLength(0)

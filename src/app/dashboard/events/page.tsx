@@ -131,6 +131,7 @@ export default function EventsPage() {
         onNamespaceChange={handleNamespaceChange}
         namespaces={namespaces}
         scopeKey={`${namespace}:${reason}:${type}`}
+        pageSizeStorageKey="events"
         filterPlaceholder="Filter events..."
         filters={
           <>

@@ -43,6 +43,7 @@ export default function NamespacesPage() {
         isLoading={isLoading}
         error={error}
         scopeKey="namespaces"
+        pageSizeStorageKey="namespaces"
         filterPlaceholder="Filter Namespaces..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

@@ -59,6 +59,7 @@ export function makeWorkloadPage(
           onNamespaceChange={setNamespace}
           namespaces={namespaces}
           scopeKey={`${resource}:${namespace}`}
+          pageSizeStorageKey={resource}
           filterPlaceholder={`Filter ${label}...`}
           actions={(item) => {
             const meta = item.metadata as Record<string, string>

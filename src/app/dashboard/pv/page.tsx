@@ -130,6 +130,7 @@ export default function PVPage() {
         isLoading={isLoading}
         error={error}
         scopeKey="persistentvolumes"
+        pageSizeStorageKey="persistentvolumes"
         filterPlaceholder="Filter PersistentVolumes..."
         actions={(item) => {
           const name = String((item.metadata as Record<string, unknown>)?.name ?? "")

@@ -51,6 +51,7 @@ export default function EndpointSlicesPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`endpointslices:${namespace}`}
+        pageSizeStorageKey="endpointslices"
         filterPlaceholder="Filter EndpointSlices..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

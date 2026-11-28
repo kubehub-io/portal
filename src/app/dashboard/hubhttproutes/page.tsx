@@ -106,6 +106,7 @@ export default function HubHttpRoutesPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`hubhttproutes:${namespace}`}
+        pageSizeStorageKey="hubhttproutes"
         filterPlaceholder="Filter HubHttpRoutes..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

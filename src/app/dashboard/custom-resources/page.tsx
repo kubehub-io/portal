@@ -493,6 +493,7 @@ function CustomResourcesContent() {
           onNamespaceChange={selectedType.namespaced ? setNamespace : undefined}
           namespaces={selectedType.namespaced ? namespaces : undefined}
           scopeKey={`${selectedTypeKey}:${namespace}`}
+          pageSizeStorageKey={`custom-resources:${selectedTypeKey}`}
           filterPlaceholder={`Filter ${selectedType.kind}...`}
           actions={(item) => {
             const meta = item.metadata as Record<string, string>
