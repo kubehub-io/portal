@@ -54,6 +54,7 @@ export default function ConfigMapsPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`configmaps:${namespace}`}
+        pageSizeStorageKey="configmaps"
         filterPlaceholder="Filter ConfigMaps..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

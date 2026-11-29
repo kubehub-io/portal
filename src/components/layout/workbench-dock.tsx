@@ -1,9 +1,9 @@
 "use client"
 
-import { useCallback, useRef } from "react"
+import { useCallback, useRef, useState } from "react"
 import { AgentChat } from "@/components/chat/agent-chat"
 import { ApplyPanel } from "@/components/apply/apply-panel"
-import { ClusterShell } from "@/components/resources/cluster-shell"
+import { ClusterShell, type ClusterShellWorkbenchStatus } from "@/components/resources/cluster-shell"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useWorkbenchStore, type WorkbenchPanel } from "@/stores/workbench-store"
@@ -40,7 +40,7 @@ const PANELS: PanelMeta[] = [
     id: "shell",
     label: "Shell",
     icon: Terminal,
-    description: "gVisor runtime",
+    description: "Interactive cluster shell",
   },
   {
     id: "apply",
@@ -60,6 +60,11 @@ export function WorkbenchPanel() {
   const setHeight = useWorkbenchStore((s) => s.setHeight)
 
   const panelRef = useRef<HTMLElement>(null)
+  const [shellStatus, setShellStatus] = useState<ClusterShellWorkbenchStatus | null>(null)
+
+  const handleShellStatusChange = useCallback((status: ClusterShellWorkbenchStatus) => {
+    setShellStatus(status)
+  }, [])
 
   const clampHeight = useCallback((next: number, containerHeight: number) => {
     const max = Math.max(MIN_PANEL_HEIGHT, containerHeight - MIN_CONTENT_HEIGHT)
@@ -148,14 +153,42 @@ export function WorkbenchPanel() {
         <Icon className="h-3.5 w-3.5 text-muted-foreground" />
         <span className="text-xs font-medium">{meta.label}</span>
         {active === "shell" && (
-          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400" title="Protected by gVisor">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only">Protected by gVisor</span>
+          <>
+            {shellStatus?.isolation && (
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 text-[11px]",
+                  shellStatus.isolation === "gvisor"
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-muted-foreground",
+                )}
+                title={shellStatus.isolation === "gvisor" ? "gVisor runtime" : "User namespace isolated"}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{shellStatus.isolation === "gvisor" ? "gvisor runtime" : "user namespace isolated"}</span>
+              </span>
+            )}
+            {shellStatus?.phase === "ready" && shellStatus.connected && (
+              <>
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-green-600 dark:text-green-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                  connected
+                </span>
+                <span
+                  className="min-w-0 truncate text-[11px] text-muted-foreground"
+                  title={`pod:${shellStatus.namespace}/${shellStatus.podName}`}
+                >
+                  pod:{shellStatus.namespace}/{shellStatus.podName}
+                </span>
+              </>
+            )}
+          </>
+        )}
+        {active !== "shell" && (
+          <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+            {meta.description}
           </span>
         )}
-        <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
-          {meta.description}
-        </span>
         <div className="ml-auto flex items-center gap-0.5">
           <Button
             variant="ghost"
@@ -182,7 +215,9 @@ export function WorkbenchPanel() {
 
       <div className="min-h-0 flex-1 overflow-hidden">
         {active === "chat" && <AgentChat embedded />}
-        {active === "shell" && <ClusterShell />}
+        {active === "shell" && (
+          <ClusterShell compactHeader onStatusChange={handleShellStatusChange} />
+        )}
         {active === "apply" && (
           <div className="h-full overflow-y-auto p-3">
             <ApplyPanel embedded />

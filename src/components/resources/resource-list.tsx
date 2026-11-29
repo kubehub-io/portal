@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import {
   DataTable,
   formatValue,
@@ -11,6 +11,8 @@ import {
 import { ResourceListToolbar } from "@/components/resources/resource-list-toolbar"
 
 export const DEFAULT_PAGE_SIZE_OPTIONS = [10, 15, 20, 25, 30]
+const PAGE_SIZE_STORAGE_PREFIX = "kubehub:resource-page-size:"
+const PAGE_SIZE_CHANGE_EVENT = "kubehub:resource-page-size-change"
 
 export type ResourceListProps = Omit<DataTableProps, "data"> & {
   /** The full list of items. Filtering and paging are applied inside this component. */
@@ -39,8 +41,37 @@ export type ResourceListProps = Omit<DataTableProps, "data"> & {
   /**
    * Change this when the list's source changes (resource type, namespace, ...)
    * to reset the current page and clear the filter.
-   */
+  */
   scopeKey?: string
+  /** Stable page identity for persisting the selected page size. */
+  pageSizeStorageKey?: string
+}
+
+function subscribeToPageSize(storageKey: string | null, onChange: () => void) {
+  if (!storageKey || typeof window === "undefined") return () => {}
+
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === storageKey || event.key === null) onChange()
+  }
+  const onPageSizeChange = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === storageKey) onChange()
+  }
+  window.addEventListener("storage", onStorage)
+  window.addEventListener(PAGE_SIZE_CHANGE_EVENT, onPageSizeChange)
+  return () => {
+    window.removeEventListener("storage", onStorage)
+    window.removeEventListener(PAGE_SIZE_CHANGE_EVENT, onPageSizeChange)
+  }
+}
+
+function getStoredPageSize(storageKey: string | null, options: number[], fallback: number): number {
+  if (!storageKey || typeof window === "undefined") return fallback
+  try {
+    const stored = Number(window.localStorage.getItem(storageKey))
+    return options.includes(stored) ? stored : fallback
+  } catch {
+    return fallback
+  }
 }
 
 function defaultFilterFn(
@@ -79,11 +110,32 @@ export function ResourceList({
   onNamespaceChange,
   namespaces,
   scopeKey,
+  pageSizeStorageKey,
   emptyMessage,
   ...tableProps
 }: ResourceListProps) {
   const [query, setQuery] = useState("")
-  const [pageSize, setPageSize] = useState(defaultPageSize ?? pageSizeOptions[0] ?? 10)
+  const initialPageSize = defaultPageSize ?? pageSizeOptions[0] ?? 10
+  const pageSizeIdentity = pageSizeStorageKey ?? scopeKey
+  const storageKey = showPageSize && pageSizeIdentity
+    ? `${PAGE_SIZE_STORAGE_PREFIX}${pageSizeIdentity}`
+    : null
+  const subscribe = useCallback(
+    (onChange: () => void) => subscribeToPageSize(storageKey, onChange),
+    [storageKey],
+  )
+  const getSnapshot = useCallback(
+    () => getStoredPageSize(storageKey, pageSizeOptions, initialPageSize),
+    [storageKey, pageSizeOptions, initialPageSize],
+  )
+  const getServerSnapshot = useCallback(() => initialPageSize, [initialPageSize])
+  const storedPageSize = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+  const [pageSizeOverride, setPageSizeOverride] = useState<{ key: string | null; size: number } | null>(null)
+  const pageSize = pageSizeOverride?.key === storageKey
+    ? pageSizeOverride.size
+    : storageKey
+      ? storedPageSize
+      : initialPageSize
   const [page, setPage] = useState(1)
 
   // Reset page and filter when the list's scope changes (e.g. the user picks a
@@ -131,7 +183,17 @@ export function ResourceList({
         pageSize={pageSize}
         pageSizeOptions={pageSizeOptions}
         onPageSizeChange={(size) => {
-          setPageSize(size)
+          if (storageKey) {
+            try {
+              window.localStorage.setItem(storageKey, String(size))
+              window.dispatchEvent(new CustomEvent(PAGE_SIZE_CHANGE_EVENT, { detail: storageKey }))
+              setPageSizeOverride(null)
+            } catch {
+              setPageSizeOverride({ key: storageKey, size })
+            }
+          } else {
+            setPageSizeOverride({ key: null, size })
+          }
           setPage(1)
         }}
         currentPage={currentPage}

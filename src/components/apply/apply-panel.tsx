@@ -6,7 +6,7 @@ import { useClusterStore } from "@/stores/cluster-store"
 import { useQueryClient } from "@tanstack/react-query"
 import { applyK8sResource, getK8sResource, type ResourceDescriptor } from "@/lib/api/k8s-client"
 import { useState, useRef, useCallback } from "react"
-import { Upload, Link, Loader2, CheckCircle, XCircle, FileText, Circle } from "lucide-react"
+import { Upload, Link, Loader2, CheckCircle, XCircle, FileText } from "lucide-react"
 import * as yaml from "js-yaml"
 import { YamlEditor } from "@/components/yaml/yaml-editor"
 import { useAPIDiscovery, resolveResourceFromDiscovery } from "@/hooks/use-api-discovery"
@@ -215,7 +215,7 @@ export function ApplyPanel({ embedded = false }: { embedded?: boolean }) {
   const actionIcons: Record<string, React.ReactNode> = {
     created: <CheckCircle className="h-4 w-4 text-green-500" />,
     updated: <CheckCircle className="h-4 w-4 text-blue-500" />,
-    unchanged: <Circle className="h-4 w-4 text-muted-foreground" />,
+    unchanged: <CheckCircle className="h-4 w-4 text-muted-foreground" />,
     error: <XCircle className="h-4 w-4 text-destructive" />,
   }
 

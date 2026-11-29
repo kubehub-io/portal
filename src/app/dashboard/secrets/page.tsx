@@ -53,6 +53,7 @@ export default function SecretsPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`secrets:${namespace}`}
+        pageSizeStorageKey="secrets"
         filterPlaceholder="Filter Secrets..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

@@ -51,6 +51,7 @@ export default function ServicesPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`services:${namespace}`}
+        pageSizeStorageKey="services"
         filterPlaceholder="Filter Services..."
         actions={(item) => {
           const meta = item.metadata as Record<string, string>

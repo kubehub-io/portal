@@ -96,6 +96,7 @@ export default function PodsPage() {
         onNamespaceChange={setNamespace}
         namespaces={namespaces}
         scopeKey={`pods:${namespace}`}
+        pageSizeStorageKey="pods"
         filterPlaceholder="Filter Pods..."
         actions={(item) => {
           const meta = item.metadata as Record<string, unknown> | undefined
