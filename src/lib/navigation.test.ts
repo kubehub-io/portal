@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { getGatewayNavItems } from "@/lib/navigation"
 import {
   getNavItem,
   getNavItemForPlural,
@@ -7,6 +8,7 @@ import {
   resourceTypeHref,
   resourceTypeNavId,
 } from "@/lib/navigation"
+import type { APIDiscoveryResult } from "@/lib/api/k8s-client"
 
 describe("navigation registry", () => {
   it("has unique ids", () => {
@@ -58,5 +60,61 @@ describe("resource type links", () => {
       "/dashboard/custom-resources?type=core%2Fv1%2FPod",
     )
     expect(resourceTypeNavId("core/v1/Pod")).toBe("crd:core/v1/Pod")
+  })
+})
+
+function gatewayDiscovery(resources: { name: string; kind: string }[]): APIDiscoveryResult {
+  const version = "v1"
+  const groupVersion = `gateway.networking.k8s.io/${version}`
+  return {
+    coreVersions: ["v1"],
+    groups: [
+      {
+        name: "gateway.networking.k8s.io",
+        versions: [{ groupVersion, version }],
+        preferredVersion: { groupVersion, version },
+        resources: resources.map((resource) => ({
+          ...resource,
+          singularName: resource.kind.toLowerCase(),
+          namespaced: true,
+          version,
+        })),
+      },
+      {
+        name: "gateway.kubehub.io",
+        versions: [{ groupVersion: "gateway.kubehub.io/v1alpha1", version: "v1alpha1" }],
+        preferredVersion: { groupVersion: "gateway.kubehub.io/v1alpha1", version: "v1alpha1" },
+        resources: [{
+          name: "hubgatewayprofiles",
+          singularName: "hubgatewayprofile",
+          kind: "HubGatewayProfile",
+          namespaced: true,
+          version: "v1alpha1",
+        }],
+      },
+    ],
+  }
+}
+
+describe("getGatewayNavItems", () => {
+  it("only adds Gateway API resource pages when the Gateway CR is discovered", () => {
+    expect(getGatewayNavItems()).toEqual([])
+    expect(getGatewayNavItems(gatewayDiscovery([
+      { name: "httproutes", kind: "HTTPRoute" },
+    ]))).toEqual([])
+  })
+
+  it("returns discovered Gateway resources as custom-resource links", () => {
+    const items = getGatewayNavItems(gatewayDiscovery([
+      { name: "gateways", kind: "Gateway" },
+      { name: "httproutes", kind: "HTTPRoute" },
+    ]))
+
+    expect(items.map(({ label }) => label)).toEqual(["HttpRoute", "Gateway", "HubGatewayProfile"])
+    expect(items.map(({ href }) => href)).toEqual([
+      "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FHTTPRoute",
+      "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FGateway",
+      "/dashboard/custom-resources?type=gateway.kubehub.io%2Fv1alpha1%2FHubGatewayProfile",
+    ])
   })
 })
