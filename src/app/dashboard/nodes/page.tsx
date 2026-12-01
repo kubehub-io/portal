@@ -564,14 +564,14 @@ function NodesContent() {
   })) as unknown as Record<string, unknown>[]
 
   const joinCommand = `ARCH="$(uname -m | sed 's/aarch64/arm64/')"
-VERSION="$(curl -fsSL https://api.github.com/repos/kubehub-io/cli/releases/latest | sed -n 's/.*"tag_name": "\\(.*\\)",/\\1/p')"
-sudo curl -o /usr/bin/kubehubcli -L https://github.com/kubehub-io/cli/releases/download/\${VERSION}/cli_Linux_\${ARCH}
+sudo curl -fsSL -o /usr/bin/kubehubcli \\
+  https://github.com/kubehub-io/cli/releases/latest/download/cli_Linux_\${ARCH}
 sudo chmod +x /usr/bin/kubehubcli
 sudo kubehubcli node join --cluster ${activeCluster?.metadata.name ?? "<cluster-name>"} --device-mode --token ${joinToken?.nodeJoinToken ?? "<token>"}`
 
   const reconcileCommand = `ARCH="$(uname -m | sed 's/aarch64/arm64/')"
-VERSION="$(curl -fsSL https://api.github.com/repos/kubehub-io/cli/releases/latest | sed -n 's/.*"tag_name": "\\(.*\\)",/\\1/p')"
-sudo curl -o /usr/bin/kubehubcli -L https://github.com/kubehub-io/cli/releases/download/\${VERSION}/cli_Linux_\${ARCH}
+sudo curl -fsSL -o /usr/bin/kubehubcli \\
+  https://github.com/kubehub-io/cli/releases/latest/download/cli_Linux_\${ARCH}
 sudo chmod +x /usr/bin/kubehubcli
 sudo kubehubcli node reconcile --cluster ${activeCluster?.metadata.name ?? "<cluster-name>"} --node ${reconcileTarget?.name ?? "<node-name>"} --token ${reconcileToken?.nodeReconcileToken ?? "<token>"}`
 
