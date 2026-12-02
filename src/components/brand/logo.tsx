@@ -16,9 +16,9 @@ export function LogoMark({
     <Image
       src="/kubehub-logo.svg"
       alt={title ?? ""}
-      width={1024}
-      height={1024}
-      className={cn("h-7 w-7 shrink-0 object-contain", className)}
+      width={1008}
+      height={650}
+      className={cn("h-7 w-auto shrink-0 object-contain", className)}
       aria-hidden={title ? undefined : true}
     />
   )
@@ -37,7 +37,7 @@ export function Brand({
 }) {
   return (
     <span className={cn("flex items-center gap-2", className)}>
-      <LogoMark className={cn("text-primary", markClassName)} />
+      <LogoMark className={markClassName} />
       <span className={cn("font-semibold tracking-tight", textClassName)}>
         {children}
       </span>

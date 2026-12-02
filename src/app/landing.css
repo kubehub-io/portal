@@ -44,14 +44,6 @@
   text-decoration: none;
 }
 
-.landing-page .logo .logo-mark {
-  color: var(--color-accent-blue);
-}
-
-.dark .landing-page .logo .logo-mark {
-  color: #60a5fa;
-}
-
 .landing-page .logo span {
   background: linear-gradient(135deg, var(--color-accent-blue), var(--color-accent-purple));
   -webkit-background-clip: text;

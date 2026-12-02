@@ -96,7 +96,7 @@ function Header() {
     <header className={`header${scrolled ? " scrolled" : ""}`}>
       <div className="container header-inner">
         <Link href="/" className="logo" aria-label="KubeHub home">
-          <LogoMark className="logo-mark h-7 w-7" />
+          <LogoMark className="logo-mark h-8 w-auto" />
           <span>KubeHub</span>
         </Link>
         <nav className={`nav${mobileOpen ? " mobile-open" : ""}`}>
@@ -455,7 +455,7 @@ function FooterSection() {
       <div className="container footer-inner">
         <div className="footer-brand">
           <div className="logo">
-            <LogoMark className="logo-mark h-7 w-7" />
+            <LogoMark className="logo-mark h-8 w-auto" />
             <span>KubeHub</span>
           </div>
           <p className="footer-tagline">Your personal cloud, running on your own machine.</p>
