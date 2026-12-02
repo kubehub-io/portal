@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
-import { Suspense, useEffect, useState } from "react"
+import { Suspense, useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/select"
 import { useClusters } from "@/hooks/use-clusters"
 import { useNavAvailability } from "@/hooks/use-nav-availability"
+import { useAPIDiscovery } from "@/hooks/use-api-discovery"
 import {
   Boxes,
   Loader2,
@@ -28,6 +29,7 @@ import {
 import {
   CUSTOM_RESOURCES_NAV_ITEM,
   NAV_GROUPS,
+  getGatewayNavItems,
   getNavItem,
   isNavItemActive,
 } from "@/lib/navigation"
@@ -49,6 +51,7 @@ interface DisplayItem {
   unreachable: boolean
   reason?: string
   tooltip?: string
+  customResource?: boolean
 }
 
 function hrefPath(href: string): string {
@@ -94,6 +97,11 @@ function SidebarContent() {
   }, [hydrate])
 
   const availability = useNavAvailability()
+  const { data: discovery } = useAPIDiscovery()
+  const gatewayNavItems = useMemo(
+    () => getGatewayNavItems(discovery),
+    [discovery],
+  )
   const clusterDns = activeCluster?.status.publicDns
   const isClusterStopped = activeCluster?.status?.state?.toLowerCase() === "stopped"
 
@@ -149,6 +157,19 @@ function SidebarContent() {
         unreachable: status?.unreachable ?? false,
         reason: status?.reason,
       })
+    }
+    if (group.id === "network") {
+      for (const item of gatewayNavItems) {
+        items.push({
+          id: item.id,
+          label: item.label,
+          href: item.href,
+          icon: item.icon,
+          unreachable: isClusterStopped,
+          reason: isClusterStopped ? "Cluster is stopped" : undefined,
+          customResource: true,
+        })
+      }
     }
     return { ...group, items }
   }).filter((group) => group.items.length > 0)
@@ -415,11 +436,11 @@ function NavGroup({
           collapsed={collapsed}
           active={isActive(item)}
           onNavigate={onNavigate}
-          onFavorite={group.id === "control-plane" ? undefined : () => {
+          onFavorite={group.id === "control-plane" || item.customResource ? undefined : () => {
             const target = navItemToFavorite(item.id)
             if (target) toggleFavorite(target)
           }}
-          onHide={group.id === "control-plane" ? undefined : () => toggleHidden(item.id)}
+          onHide={group.id === "control-plane" || item.customResource ? undefined : () => toggleHidden(item.id)}
         />
       ))}
     </div>

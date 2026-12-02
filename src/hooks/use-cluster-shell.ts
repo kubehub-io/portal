@@ -27,7 +27,7 @@ const READY_TIMEOUT_MS = 120_000
 const DEFAULT_SANDBOX_IMAGE = "ghcr.io/kubehub-io/portal-sandboxd:main-20261013-2"
 const DEFAULT_WORKSPACE_SIZE = "1Gi"
 
-type Isolation = "gvisor" | "usernamespace"
+export type ShellIsolation = "gvisor" | "usernamespace"
 
 /** Settings resolved from shell-config-<subject> in the agent-sandbox namespace. */
 export interface ShellOptions {
@@ -35,7 +35,7 @@ export interface ShellOptions {
   storageEnabled: boolean
   storageSize: string
   storageClass?: string
-  isolation: Isolation
+  isolation: ShellIsolation
   image: string
 }
 
@@ -203,7 +203,7 @@ function parseShellConfig(raw: string | undefined, defaultImage: string, configM
   if (isolationText && !["gvisor", "usernamespace", "userns"].includes(isolationText)) {
     throw invalid(`security.isolation "${security.isolation}" is invalid; expected "gvisor" or "usernamespace"`)
   }
-  const isolation: Isolation = isolationText === "usernamespace" || isolationText === "userns"
+  const isolation: ShellIsolation = isolationText === "usernamespace" || isolationText === "userns"
     ? "usernamespace"
     : "gvisor"
 
@@ -740,6 +740,7 @@ interface ClusterShellState {
   error: string | null
   podName: string
   namespace: string
+  isolation: ShellIsolation | null
 }
 
 export function useClusterShell() {
@@ -748,6 +749,7 @@ export function useClusterShell() {
     error: null,
     podName: "",
     namespace: SANDBOX_NAMESPACE,
+    isolation: null,
   })
   const [podNodeName] = useState<string | null>(null)
   const startedRef = useRef(false)
@@ -775,7 +777,13 @@ export function useClusterShell() {
     }
 
     try {
-      setState((s) => ({ ...s, phase: "checking", error: null }))
+      setState((s) => ({
+        ...s,
+        phase: "checking",
+        error: null,
+        podName: "",
+        isolation: null,
+      }))
       const base = getK8sApiBase(cluster)
       const dns = cluster.status.publicDns
       const suffix = subjectSuffix()
@@ -783,6 +791,7 @@ export function useClusterShell() {
       const appConfig = await getConfig()
       const defaultImage = appConfig.webShellConfig?.sandboxImage ?? DEFAULT_SANDBOX_IMAGE
       const options = await readShellOptions(base, token, dns, suffix, defaultImage)
+      setState((s) => ({ ...s, isolation: options.isolation }))
       const name = `${SANDBOX_NAME_PREFIX}${suffix}`
 
       if (options.isolation === "gvisor") await ensureSandboxRuntimeClass(base, token, dns)
@@ -795,7 +804,13 @@ export function useClusterShell() {
       handleRef.current = handle
       if (abortRef.current) return
       startLease(handle, base, dns)
-      setState({ phase: "ready", error: null, podName: handle.podName, namespace: handle.namespace })
+      setState((s) => ({
+        ...s,
+        phase: "ready",
+        error: null,
+        podName: handle.podName,
+        namespace: handle.namespace,
+      }))
       void injectShellCredentials(
         base,
         dns,

@@ -13,7 +13,8 @@ import {
   Route,
   type LucideIcon,
 } from "lucide-react"
-import { resourceTypeKey } from "@/lib/resource-types"
+import type { APIDiscoveryResult } from "@/lib/api/k8s-client"
+import { buildResourceTypes, resourceTypeKey } from "@/lib/resource-types"
 
 /**
  * A built-in tab that can be favorited or hidden.
@@ -183,4 +184,58 @@ export function resourceTypeHref(entry: { group: string; version: string; kind: 
   const params = new URLSearchParams()
   params.set(CUSTOM_RESOURCES_TYPE_PARAM, resourceTypeKey(entry.group, entry.version, entry.kind))
   return `${CUSTOM_RESOURCES_PATH}?${params.toString()}`
+}
+
+/** Gateway API resource pages surfaced directly in the Network group when installed. */
+export function getGatewayNavItems(discovery?: APIDiscoveryResult): NavItem[] {
+  if (!discovery) return []
+
+  const resourceTypes = buildResourceTypes(discovery)
+  const gatewayGroup = "gateway.networking.k8s.io"
+  if (!resourceTypes.some((entry) => entry.group === gatewayGroup && entry.kind === "Gateway")) {
+    return []
+  }
+
+  const targets: {
+    id: string
+    label: string
+    group: string
+    kinds: string[]
+    icon: LucideIcon
+  }[] = [
+    { id: "gateway-httproute", label: "HttpRoute", group: gatewayGroup, kinds: ["HTTPRoute", "HttpRoute"], icon: Route },
+    { id: "gateway-gateway", label: "Gateway", group: gatewayGroup, kinds: ["Gateway"], icon: Network },
+    {
+      id: "gateway-hub-profile",
+      label: "HubGatewayProfile",
+      group: "gateway.kubehub.io",
+      kinds: ["HubGatewayProfile"],
+      icon: Boxes,
+    },
+  ]
+
+  return targets.flatMap((target) => {
+    const group = discovery.groups.find((item) => item.name === target.group)
+    const preferredVersion = group?.preferredVersion.version
+    const resource = resourceTypes.find(
+      (entry) =>
+        entry.group === target.group &&
+        target.kinds.includes(entry.kind) &&
+        entry.version === preferredVersion,
+    ) ?? resourceTypes.find(
+      (entry) => entry.group === target.group && target.kinds.includes(entry.kind),
+    )
+    if (!resource) return []
+
+    return [{
+      id: target.id,
+      label: target.label,
+      href: resourceTypeHref(resource),
+      icon: target.icon,
+      k8sPlural: resource.plural,
+      k8sGroup: resource.group,
+      k8sVersion: resource.version,
+      k8sKind: resource.kind,
+    }]
+  })
 }

@@ -22,8 +22,10 @@ import {
 } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { useNodeJoinToken } from "@/hooks/use-node-join-token"
+import { useNodeReconcileToken } from "@/hooks/use-node-reconcile-token"
 import { ResourcePageHeader } from "@/components/resources/resource-page-header"
-import { Plus, Info, Loader2, Trash2, AlertTriangle, Clock, Copy, Check } from "lucide-react"
+import { ResourceYamlEditDialog, InspectResourceButton } from "@/components/yaml/resource-yaml-edit-dialog"
+import { Plus, Info, Loader2, Trash2, AlertTriangle, Clock, Copy, Check, RotateCw } from "lucide-react"
 
 interface MergedNode {
   name: string
@@ -161,6 +163,86 @@ function formatTokenRemaining(seconds: number): string {
   return `${minutes}:${String(remainder).padStart(2, "0")}`
 }
 
+function NodeCommandPanel({
+  command,
+  token,
+  secondsRemaining,
+  isLoading,
+  error,
+  onRefresh,
+  copied,
+  onCopy,
+  tokenKind,
+}: {
+  command: string
+  token: string | null
+  secondsRemaining: number | null
+  isLoading: boolean
+  error: string | null
+  onRefresh: () => void
+  copied: boolean
+  onCopy: () => void
+  tokenKind: "join" | "reconcile"
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="relative">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="absolute right-2 top-2 z-10 h-7 px-2 text-xs"
+          onClick={onCopy}
+          disabled={!token}
+        >
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? "Copied" : "Copy"}
+        </Button>
+        <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 pr-24 text-xs">
+          <code className="whitespace-pre-wrap break-all font-mono">{command}</code>
+        </pre>
+      </div>
+      {isLoading && !token && (
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          Issuing {tokenKind} token...
+        </div>
+      )}
+      {error && (
+        <div className="flex items-center gap-1.5 text-xs text-destructive">
+          <span>Failed to issue {tokenKind} token: {error}</span>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto p-0 text-xs"
+            onClick={onRefresh}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+      {token && secondsRemaining !== null && (
+        <div className="flex items-center gap-1.5 text-xs">
+          <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="text-muted-foreground">
+            Token expires in{" "}
+            <span className={secondsRemaining <= 120 ? "font-mono text-destructive" : "font-mono text-foreground"}>
+              {formatTokenRemaining(secondsRemaining)}
+            </span>
+          </span>
+          {isLoading && (
+            <>
+              <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+              <span className="text-muted-foreground">Refreshing...</span>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function formatRelativeTime(value?: string): string {
   if (!value) return "-"
   const d = new Date(value)
@@ -175,21 +257,6 @@ function formatRelativeTime(value?: string): string {
   if (h > 0) return `${h}h ${m % 60}m ago`
   if (m > 0) return `${m}m ${s}s ago`
   return `${totalSec}s ago`
-}
-
-function detailRows(obj: Record<string, unknown>, prefix = ""): { label: string; value: string }[] {
-  const rows: { label: string; value: string }[] = []
-  for (const [key, val] of Object.entries(obj)) {
-    const label = prefix ? `${prefix}.${key}` : key
-    if (val && typeof val === "object" && !Array.isArray(val)) {
-      rows.push(...detailRows(val as Record<string, unknown>, label))
-    } else if (Array.isArray(val)) {
-      rows.push({ label, value: JSON.stringify(val) })
-    } else {
-      rows.push({ label, value: String(val ?? "-") })
-    }
-  }
-  return rows
 }
 
 function NodesContent() {
@@ -260,6 +327,7 @@ function NodesContent() {
   const [addOpen, setAddOpen] = useState(wantsAddNode && !isOffline)
   const [clusterStoppedOpen, setClusterStoppedOpen] = useState(wantsAddNode && isOffline)
   const [scriptCopied, setScriptCopied] = useState(false)
+  const [reconcileScriptCopied, setReconcileScriptCopied] = useState(false)
 
   // Remove the one-shot flag from the URL after the dialog has opened.
   useEffect(() => {
@@ -278,9 +346,21 @@ function NodesContent() {
     refresh: refreshJoinToken,
   } = useNodeJoinToken(activeCluster?.metadata.name, addOpen)
 
-  const [detailTarget, setDetailTarget] = useState<MergedNode | null>(null)
+  const [inspectTarget, setInspectTarget] = useState<string | null>(null)
+  const [reconcileTarget, setReconcileTarget] = useState<MergedNode | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<MergedNode | null>(null)
   const [deleteError, setDeleteError] = useState("")
+  const {
+    token: reconcileToken,
+    secondsRemaining: reconcileTokenRemaining,
+    isLoading: isReconcileTokenLoading,
+    error: reconcileTokenError,
+    refresh: refreshReconcileToken,
+  } = useNodeReconcileToken(
+    activeCluster?.metadata.name,
+    reconcileTarget?.name,
+    !!reconcileTarget,
+  )
   const queryClient = useQueryClient()
   const deleteNodeMutation = useMutation({
     mutationFn: async (node: MergedNode) => {
@@ -304,13 +384,8 @@ function NodesContent() {
     {
       key: "name",
       label: "Name",
-      render: (value: unknown, item: Record<string, unknown>) => (
-        <button
-          className="text-xs font-medium underline underline-offset-2 hover:text-primary cursor-pointer"
-          onClick={() => setDetailTarget(item as unknown as MergedNode)}
-        >
-          {String(value ?? "-")}
-        </button>
+      render: (value: unknown) => (
+        <span className="text-xs font-medium">{String(value ?? "-")}</span>
       ),
     },
     {
@@ -459,6 +534,20 @@ function NodesContent() {
                 </Tooltip>
               </TooltipProvider>
             )}
+            {node.k8s && (
+              <InspectResourceButton onClick={() => setInspectTarget(node.name)} />
+            )}
+            {node.cp && (
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Reconcile Node"
+                aria-label={`Reconcile node ${node.name}`}
+                onClick={() => setReconcileTarget(node)}
+              >
+                <RotateCw className="h-4 w-4" />
+              </Button>
+            )}
             <Button variant="ghost" size="icon" onClick={() => setDeleteTarget(node)}>
               <Trash2 className="h-4 w-4 text-destructive" />
             </Button>
@@ -475,10 +564,16 @@ function NodesContent() {
   })) as unknown as Record<string, unknown>[]
 
   const joinCommand = `ARCH="$(uname -m | sed 's/aarch64/arm64/')"
-VERSION="$(curl -fsSL https://api.github.com/repos/kubehub-io/cli/releases/latest | sed -n 's/.*"tag_name": "\\(.*\\)",/\\1/p')"
-sudo curl -o /usr/bin/kubehubcli -L https://github.com/kubehub-io/cli/releases/download/\${VERSION}/cli_Linux_\${ARCH}
+sudo curl -fsSL -o /usr/bin/kubehubcli \\
+  https://github.com/kubehub-io/cli/releases/latest/download/cli_Linux_\${ARCH}
 sudo chmod +x /usr/bin/kubehubcli
 sudo kubehubcli node join --cluster ${activeCluster?.metadata.name ?? "<cluster-name>"} --device-mode --token ${joinToken?.nodeJoinToken ?? "<token>"}`
+
+  const reconcileCommand = `ARCH="$(uname -m | sed 's/aarch64/arm64/')"
+sudo curl -fsSL -o /usr/bin/kubehubcli \\
+  https://github.com/kubehub-io/cli/releases/latest/download/cli_Linux_\${ARCH}
+sudo chmod +x /usr/bin/kubehubcli
+sudo kubehubcli node reconcile --cluster ${activeCluster?.metadata.name ?? "<cluster-name>"} --node ${reconcileTarget?.name ?? "<node-name>"} --token ${reconcileToken?.nodeReconcileToken ?? "<token>"}`
 
   async function copyJoinCommand() {
     try {
@@ -487,6 +582,16 @@ sudo kubehubcli node join --cluster ${activeCluster?.metadata.name ?? "<cluster-
       window.setTimeout(() => setScriptCopied(false), 2000)
     } catch {
       setScriptCopied(false)
+    }
+  }
+
+  async function copyReconcileCommand() {
+    try {
+      await navigator.clipboard.writeText(reconcileCommand)
+      setReconcileScriptCopied(true)
+      window.setTimeout(() => setReconcileScriptCopied(false), 2000)
+    } catch {
+      setReconcileScriptCopied(false)
     }
   }
 
@@ -566,65 +671,17 @@ sudo kubehubcli node join --cluster ${activeCluster?.metadata.name ?? "<cluster-
             <div className="space-y-1.5">
               <h4 className="font-semibold">2. SSH and run the join command</h4>
               <p className="text-muted-foreground">SSH into the new node and run (do SSH to it, so your login experience on step 3 is easier):</p>
-              <div className="relative">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="absolute right-2 top-2 z-10 h-7 px-2 text-xs"
-                  onClick={copyJoinCommand}
-                  disabled={!joinToken}
-                >
-                  {scriptCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {scriptCopied ? "Copied" : "Copy"}
-                </Button>
-                <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 pr-24 text-xs">
-                  <code className="whitespace-pre-wrap break-all font-mono">{joinCommand}</code>
-                </pre>
-              </div>
-              {isJoinTokenLoading && !joinToken && (
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Issuing join token...
-                </div>
-              )}
-              {joinTokenError && (
-                <div className="flex items-center gap-1.5 text-xs text-destructive">
-                  <span>Failed to issue join token: {joinTokenError}</span>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0 text-xs"
-                    onClick={() => void refreshJoinToken()}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              )}
-              {joinToken && joinTokenRemaining !== null && (
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span className="text-muted-foreground">
-                    Token expires in{" "}
-                    <span
-                      className={
-                        joinTokenRemaining <= 120
-                          ? "font-mono text-destructive"
-                          : "font-mono text-foreground"
-                      }
-                    >
-                      {formatTokenRemaining(joinTokenRemaining)}
-                    </span>
-                  </span>
-                  {isJoinTokenLoading && (
-                    <>
-                      <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
-                      <span className="text-muted-foreground">Refreshing...</span>
-                    </>
-                  )}
-                </div>
-              )}
+              <NodeCommandPanel
+                command={joinCommand}
+                token={joinToken?.nodeJoinToken ?? null}
+                secondsRemaining={joinTokenRemaining}
+                isLoading={isJoinTokenLoading}
+                error={joinTokenError}
+                onRefresh={() => { void refreshJoinToken() }}
+                copied={scriptCopied}
+                onCopy={() => { void copyJoinCommand() }}
+                tokenKind="join"
+              />
               <p className="text-muted-foreground">
                 View the CLI source:{" "}
                 <a href="https://github.com/kubehub-io/cli" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
@@ -654,6 +711,51 @@ sudo kubehubcli node join --cluster ${activeCluster?.metadata.name ?? "<cluster-
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={!!reconcileTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReconcileTarget(null)
+            setReconcileScriptCopied(false)
+          }
+        }}
+      >
+        <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Reconcile Node</DialogTitle>
+            <DialogDescription>
+              Reconcile <span className="font-mono font-medium text-foreground">{reconcileTarget?.name}</span> with cluster{" "}
+              <span className="font-mono font-medium text-foreground">{activeCluster?.metadata.name}</span>.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-5 text-sm">
+            <div className="space-y-1.5">
+              <h4 className="font-semibold">Run the reconcile command on the node</h4>
+              <p className="text-muted-foreground">
+                SSH into the existing node and run this command. It uses a short-lived token scoped to this node.
+              </p>
+              <NodeCommandPanel
+                command={reconcileCommand}
+                token={reconcileToken?.nodeReconcileToken ?? null}
+                secondsRemaining={reconcileTokenRemaining}
+                isLoading={isReconcileTokenLoading}
+                error={reconcileTokenError}
+                onRefresh={() => { void refreshReconcileToken() }}
+                copied={reconcileScriptCopied}
+                onCopy={() => { void copyReconcileCommand() }}
+                tokenKind="reconcile"
+              />
+            </div>
+            <p className="text-muted-foreground">
+              View the CLI source:{" "}
+              <a href="https://github.com/kubehub-io/cli" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                github.com/kubehub-io/cli
+              </a>
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={clusterStoppedOpen} onOpenChange={setClusterStoppedOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -671,64 +773,16 @@ sudo kubehubcli node join --cluster ${activeCluster?.metadata.name ?? "<cluster-
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!detailTarget} onOpenChange={(o) => { if (!o) setDetailTarget(null) }}>
-        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Node Details — {detailTarget?.name}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            {detailTarget && detailTarget.annotations.length > 0 && (
-              <div className="flex gap-2">
-                {detailTarget.annotations.includes("unexpected") && (
-                  <Badge variant="warning">Unexpected — not registered in control plane</Badge>
-                )}
-                {detailTarget.annotations.includes("disconnected") && (
-                  <Badge variant="destructive">Disconnected — not found in Kubernetes</Badge>
-                )}
-              </div>
-            )}
-            {detailTarget && getTaints(detailTarget).length > 0 && (
-              <div>
-                <h4 className="text-sm font-semibold mb-2">Taints</h4>
-                <div className="space-y-1">
-                  {getTaints(detailTarget).map((t, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs">
-                      <AlertTriangle className="h-3 w-3 text-yellow-500" />
-                      <span className="font-mono">{t.key}{t.value ? `=${t.value}` : ""}:{t.effect ?? "NoSchedule"}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {detailTarget?.k8s && (
-              <div>
-                <h4 className="text-sm font-semibold mb-2">Kubernetes Node</h4>
-                <div className="space-y-1 text-sm">
-                  {detailRows(detailTarget.k8s as unknown as Record<string, unknown>).map((row) => (
-                    <div key={row.label} className="flex justify-between gap-4 border-b py-1.5 last:border-0">
-                      <span className="text-muted-foreground shrink-0 font-mono text-xs">{row.label}</span>
-                      <span className="text-right font-mono text-xs break-all">{row.value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {detailTarget?.cp && (
-              <div>
-                <h4 className="text-sm font-semibold mb-2">Control Plane Node</h4>
-                <div className="space-y-1 text-sm">
-                  {detailRows(detailTarget.cp as unknown as Record<string, unknown>).map((row) => (
-                    <div key={row.label} className="flex justify-between gap-4 border-b py-1.5 last:border-0">
-                      <span className="text-muted-foreground shrink-0 font-mono text-xs">{row.label}</span>
-                      <span className="text-right font-mono text-xs break-all">{row.value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ResourceYamlEditDialog
+        open={!!inspectTarget}
+        onOpenChange={(open) => { if (!open) setInspectTarget(null) }}
+        cluster={activeCluster}
+        desc={{ version: "v1", resource: "nodes" }}
+        name={inspectTarget ?? ""}
+        queryKey="k8s-nodes"
+        title="Inspect Node YAML"
+        readOnly
+      />
 
       <Dialog open={!!deleteTarget} onOpenChange={(o) => { if (!o) { setDeleteTarget(null); setDeleteError("") } }}>
         <DialogContent>

@@ -28,6 +28,7 @@ import {
 } from "@/lib/api/k8s-client"
 import {
   buildResourceTypes,
+  parseResourceTypeKey,
   resourceTypeGroupLabel,
   type ResourceTypeEntry,
 } from "@/lib/resource-types"
@@ -45,13 +46,6 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Check, ChevronsUpDown, Loader2, Trash2, AlertTriangle } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -254,6 +248,25 @@ function CustomResourcesContent() {
     [resourceTypes, selectedTypeKey],
   )
 
+  // A pinned resource type (favorited tab) deep-links with `?type=…`. In that
+  // case the page is already scoped to that type, so don't show the switcher.
+  // An unknown key (e.g. after a cluster switch) still falls back to the picker.
+  const isPinnedTypeView =
+    !!requestedType && (discoveryLoading || resourceTypes.some((t) => t.key === requestedType))
+
+  // Parse the deep link directly so the header shows the right type while
+  // discovery is still loading. Falls back to the selected entry.
+  const pinnedTypeInfo = useMemo(() => {
+    if (!isPinnedTypeView || !requestedType) return null
+    const parsed = parseResourceTypeKey(requestedType)
+    if (!parsed) return null
+    return {
+      kind: parsed.kind,
+      group: resourceTypeGroupLabel(parsed.group),
+      version: parsed.version,
+    }
+  }, [isPinnedTypeView, requestedType])
+
   const crdColumnMap = useMemo(() => {
     const map: Record<string, PrinterColumn[]> = {}
     if (!crdData?.items) return map
@@ -439,17 +452,21 @@ function CustomResourcesContent() {
   return (
     <div className="space-y-6">
       <ResourcePageHeader
-        title="Custom Resources"
+        title={pinnedTypeInfo?.kind ?? "Custom Resources"}
         subtitle={
-          activeCluster
-            ? `${activeCluster.metadata.name} / custom resources`
-            : "No active cluster"
+          pinnedTypeInfo
+            ? activeCluster
+              ? `${activeCluster.metadata.name}/${pinnedTypeInfo.group}/${pinnedTypeInfo.version}`
+              : "No active cluster"
+            : activeCluster
+              ? `${activeCluster.metadata.name} / custom resources`
+              : "No active cluster"
         }
         actions={selectedType && <ResourceTypeStar entry={selectedType} size="sm" />}
       />
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-2">
+      {!isPinnedTypeView && (
+        <div className="max-w-md space-y-2">
           <label className="text-sm font-medium">Resource Type</label>
           {discoveryLoading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -464,26 +481,7 @@ function CustomResourcesContent() {
             />
           )}
         </div>
-
-        {selectedType?.namespaced && (
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Namespace</label>
-            <Select value={namespace ?? "__all"} onValueChange={setNamespace}>
-              <SelectTrigger>
-                <SelectValue placeholder="All namespaces" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all">All namespaces</SelectItem>
-                {namespaces.map((ns) => (
-                  <SelectItem key={ns} value={ns}>
-                    {ns}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </div>
+      )}
 
       {selectedType && (
         <ResourceList
@@ -491,7 +489,11 @@ function CustomResourcesContent() {
           data={items}
           isLoading={resourcesLoading}
           error={resourcesError}
+          namespace={selectedType.namespaced ? namespace : undefined}
+          onNamespaceChange={selectedType.namespaced ? setNamespace : undefined}
+          namespaces={selectedType.namespaced ? namespaces : undefined}
           scopeKey={`${selectedTypeKey}:${namespace}`}
+          pageSizeStorageKey={`custom-resources:${selectedTypeKey}`}
           filterPlaceholder={`Filter ${selectedType.kind}...`}
           actions={(item) => {
             const meta = item.metadata as Record<string, string>

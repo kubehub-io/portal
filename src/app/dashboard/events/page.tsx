@@ -7,6 +7,8 @@ import { useClusterStore } from "@/stores/cluster-store"
 import { useState, useMemo, useCallback } from "react"
 import { useK8sClusterResources } from "@/hooks/use-k8s-resources"
 import { ResourcePageHeader } from "@/components/resources/resource-page-header"
+import { ResourceYamlEditDialog, InspectResourceButton } from "@/components/yaml/resource-yaml-edit-dialog"
+import { type ResourceDescriptor } from "@/lib/api/k8s-client"
 import {
   Select,
   SelectContent,
@@ -15,6 +17,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
+const EVENT_DESC: ResourceDescriptor = { version: "v1", resource: "events" }
+
 export default function EventsPage() {
   const activeCluster = useClusterStore((s) => s.activeCluster)
   const namespace = useClusterStore((s) => s.activeNamespace)
@@ -22,6 +26,7 @@ export default function EventsPage() {
   const [reason, setReason] = useState("__all")
   const [type, setType] = useState("__all")
   const [refreshKey, setRefreshKey] = useState(0)
+  const [inspectTarget, setInspectTarget] = useState<{ name: string; namespace?: string } | null>(null)
 
   const { data: nsData } = useK8sClusterResources(
     { version: "v1", resource: "namespaces" },
@@ -117,57 +122,68 @@ export default function EventsPage() {
         title="Events"
         subtitle={activeCluster ? `${activeCluster.metadata.name} / events` : "No active cluster"}
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Namespace:</span>
-          <Select value={namespace} onValueChange={handleNamespaceChange}>
-            <SelectTrigger className="h-8 w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all">All namespaces</SelectItem>
-              {namespaces.map((ns) => (
-                <SelectItem key={ns} value={ns}>{ns}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Reason:</span>
-          <Select value={reason} onValueChange={handleReasonChange}>
-            <SelectTrigger className="h-8 w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all">All reasons</SelectItem>
-              {allReasons.map((r) => (
-                <SelectItem key={r} value={r}>{r}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Type:</span>
-          <Select value={type} onValueChange={handleTypeChange}>
-            <SelectTrigger className="h-8 w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all">All types</SelectItem>
-              {allTypes.map((t) => (
-                <SelectItem key={t} value={t}>{t}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
       <ResourceList
         columns={columns}
         data={sorted}
         isLoading={isLoading}
         error={error}
+        namespace={namespace}
+        onNamespaceChange={handleNamespaceChange}
+        namespaces={namespaces}
         scopeKey={`${namespace}:${reason}:${type}`}
+        pageSizeStorageKey="events"
         filterPlaceholder="Filter events..."
+        filters={
+          <>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">Reason:</span>
+              <Select value={reason} onValueChange={handleReasonChange}>
+                <SelectTrigger className="h-8 w-44" aria-label="Reason">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all">All reasons</SelectItem>
+                  {allReasons.map((r) => (
+                    <SelectItem key={r} value={r}>{r}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">Type:</span>
+              <Select value={type} onValueChange={handleTypeChange}>
+                <SelectTrigger className="h-8 w-36" aria-label="Type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all">All types</SelectItem>
+                  {allTypes.map((t) => (
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </>
+        }
+        actions={(item) => {
+          const meta = item.metadata as Record<string, string>
+          return (
+            <InspectResourceButton
+              onClick={() => setInspectTarget({ name: meta.name, namespace: meta.namespace })}
+            />
+          )
+        }}
+      />
+      <ResourceYamlEditDialog
+        open={!!inspectTarget}
+        onOpenChange={(o) => { if (!o) setInspectTarget(null) }}
+        cluster={activeCluster}
+        desc={EVENT_DESC}
+        name={inspectTarget?.name ?? ""}
+        namespace={inspectTarget?.namespace}
+        queryKey="events"
+        title="Inspect Event YAML"
+        readOnly
       />
     </div>
   )

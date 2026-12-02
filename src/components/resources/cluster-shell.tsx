@@ -1,12 +1,20 @@
 "use client"
 
 import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from "react"
-import { useClusterShell } from "@/hooks/use-cluster-shell"
+import { useClusterShell, type ClusterShellPhase, type ShellIsolation } from "@/hooks/use-cluster-shell"
 import { usePodExec } from "@/hooks/use-pod-exec"
 import { Terminal as Xterm } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import { Button } from "@/components/ui/button"
 import { Loader2, Terminal, RefreshCw, PlugZap } from "lucide-react"
+
+export interface ClusterShellWorkbenchStatus {
+  phase: ClusterShellPhase
+  isolation: ShellIsolation | null
+  namespace: string
+  podName: string
+  connected: boolean
+}
 
 const PHASE_LABELS: Record<string, string> = {
   idle: "Idle",
@@ -23,7 +31,7 @@ const FONT_FAMILY = "Menlo, Monaco, 'Courier New', monospace"
 
 /** Approximate the panel's terminal size before the shell starts, so the PTY
  *  is born with the right width instead of the default 80 columns. */
-function measurePanel(element: HTMLDivElement): { cols: number; rows: number } {
+function measurePanel(element: HTMLDivElement, compactHeader: boolean): { cols: number; rows: number } {
   const rect = element.getBoundingClientRect()
   const canvas = document.createElement("canvas")
   const ctx = canvas.getContext("2d")
@@ -32,19 +40,29 @@ function measurePanel(element: HTMLDivElement): { cols: number; rows: number } {
     ctx.font = `${FONT_SIZE}px ${FONT_FAMILY}`
     charWidth = ctx.measureText("M").width || charWidth
   }
-  // Reserve ~40px for the terminal's own header bar.
   return {
     cols: Math.max(20, Math.floor(rect.width / charWidth)),
-    rows: Math.max(10, Math.floor((rect.height - 40) / (FONT_SIZE * 1.2))),
+    rows: Math.max(10, Math.floor((rect.height - (compactHeader ? 8 : 40)) / (FONT_SIZE * 1.2))),
   }
 }
 
-export function ClusterShell() {
-  const { phase, error, podName, namespace, start, retry } = useClusterShell()
+export function ClusterShell({
+  onStatusChange,
+  compactHeader = false,
+}: {
+  onStatusChange?: (status: ClusterShellWorkbenchStatus) => void
+  compactHeader?: boolean
+}) {
+  const { phase, error, podName, namespace, isolation, start, retry } = useClusterShell()
   const startedRef = useRef(false)
   const [sessionKey, setSessionKey] = useState(0)
   const hostRef = useRef<HTMLDivElement>(null)
   const [initialSize, setInitialSize] = useState<{ cols: number; rows: number } | null>(null)
+  const [connected, setConnected] = useState(false)
+
+  useLayoutEffect(() => {
+    onStatusChange?.({ phase, isolation, namespace, podName, connected })
+  }, [phase, isolation, namespace, podName, connected, onStatusChange])
 
   useEffect(() => {
     if (!startedRef.current) {
@@ -58,12 +76,13 @@ export function ClusterShell() {
   useLayoutEffect(() => {
     if (phase !== "ready" || initialSize) return
     const frame = requestAnimationFrame(() => {
-      if (hostRef.current) setInitialSize(measurePanel(hostRef.current))
+      if (hostRef.current) setInitialSize(measurePanel(hostRef.current, compactHeader))
     })
     return () => cancelAnimationFrame(frame)
-  }, [phase, initialSize])
+  }, [phase, initialSize, compactHeader])
 
   const handleReconnect = useCallback(() => {
+    setConnected(false)
     setSessionKey((k) => k + 1)
   }, [])
 
@@ -77,6 +96,8 @@ export function ClusterShell() {
             namespace={namespace}
             initialSize={initialSize}
             onDisconnected={handleReconnect}
+            onConnectionChange={setConnected}
+            compactHeader={compactHeader}
           />
         ) : phase === "ready" ? null : (
           <div className="flex flex-col items-center justify-center gap-4 p-12 h-full">
@@ -117,11 +138,15 @@ function ShellTerminal({
   namespace,
   initialSize,
   onDisconnected,
+  onConnectionChange,
+  compactHeader,
 }: {
   podName: string
   namespace: string
   initialSize: { cols: number; rows: number }
   onDisconnected: () => void
+  onConnectionChange: (connected: boolean) => void
+  compactHeader: boolean
 }) {
   // Set the PTY size from inside the shell right at startup. The resize channel
   // cannot be trusted to arrive before bash draws its first prompt, and a PTY
@@ -146,6 +171,10 @@ function ShellTerminal({
   const fitRef = useRef<FitAddon | null>(null)
   const hadConnectionRef = useRef(false)
   const [disconnected, setDisconnected] = useState(false)
+
+  useEffect(() => {
+    onConnectionChange(connected)
+  }, [connected, onConnectionChange])
 
   useEffect(() => {
     if (connected) {
@@ -250,27 +279,29 @@ function ShellTerminal({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b px-3 py-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4" />
-          <span className="text-sm font-medium">Cluster Shell — {podName}</span>
-          {connected && (
-            <span className="inline-flex items-center gap-1 text-xs text-green-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-              connected
-            </span>
-          )}
-          {disconnected && (
-            <span className="inline-flex items-center gap-1 text-xs text-destructive">
-              <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
-              disconnected
-            </span>
-          )}
+      {!compactHeader && (
+        <div className="flex shrink-0 items-center justify-between border-b px-3 py-2">
+          <div className="flex items-center gap-2">
+            <Terminal className="h-4 w-4" />
+            <span className="text-sm font-medium">Cluster Shell — {podName}</span>
+            {connected && (
+              <span className="inline-flex items-center gap-1 text-xs text-green-500">
+                <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                connected
+              </span>
+            )}
+            {disconnected && (
+              <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                disconnected
+              </span>
+            )}
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {namespace}/{podName}
+          </span>
         </div>
-        <span className="text-xs text-muted-foreground">
-          {namespace}/{podName}
-        </span>
-      </div>
+      )}
       <div className="relative flex flex-col flex-1 min-h-0">
         <div ref={terminalRef} className="flex-1 overflow-hidden rounded-sm" />
         {disconnected && (
