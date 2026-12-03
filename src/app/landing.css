@@ -35,14 +35,20 @@
 }
 
 .landing-page .logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-size: 1.5rem;
   font-weight: 800;
   letter-spacing: -0.03em;
+  text-decoration: none;
+}
+
+.landing-page .logo span {
   background: linear-gradient(135deg, var(--color-accent-blue), var(--color-accent-purple));
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  text-decoration: none;
 }
 
 .landing-page .nav {
@@ -736,7 +742,8 @@
 
 .landing-page .footer-brand .logo {
   margin-bottom: 0.75rem;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
 }
 
 .landing-page .footer-tagline {

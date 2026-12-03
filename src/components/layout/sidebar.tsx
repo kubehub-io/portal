@@ -16,7 +16,6 @@ import { useClusters } from "@/hooks/use-clusters"
 import { useNavAvailability } from "@/hooks/use-nav-availability"
 import { useAPIDiscovery } from "@/hooks/use-api-discovery"
 import {
-  LayoutDashboard,
   Boxes,
   Loader2,
   PanelLeftClose,
@@ -40,6 +39,7 @@ import {
   type FavoriteResource,
 } from "@/stores/resource-nav-store"
 import { NavCustomizeDialog } from "@/components/layout/nav-customize-dialog"
+import { Brand, LogoMark } from "@/components/brand/logo"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 
 interface DisplayItem {
@@ -71,8 +71,7 @@ function SidebarFrame() {
   return (
     <aside className="hidden h-full w-64 shrink-0 flex-col border-r bg-sidebar md:flex">
       <div className="flex h-14 items-center gap-2 border-b px-4">
-        <LayoutDashboard className="h-5 w-5 shrink-0 text-primary" />
-        <span className="font-semibold">KubeHub</span>
+        <Brand markClassName="h-6 w-auto" />
       </div>
     </aside>
   )
@@ -342,8 +341,11 @@ function SidebarContent() {
         )}
       >
         <div className="flex h-14 items-center gap-2 border-b px-4">
-          <LayoutDashboard className="h-5 w-5 shrink-0 text-primary" />
-          {!collapsed && <span className="font-semibold">KubeHub</span>}
+          {collapsed ? (
+            <LogoMark className="h-5 w-auto shrink-0" />
+          ) : (
+            <Brand markClassName="h-6 w-auto" />
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -367,8 +369,7 @@ function SidebarContent() {
           <aside className="relative flex h-full w-64 flex-col border-r bg-sidebar shadow-lg">
             <div className="flex h-14 items-center justify-between border-b px-4">
               <div className="flex items-center gap-2">
-                <LayoutDashboard className="h-5 w-5 text-primary" />
-                <span className="font-semibold">KubeHub</span>
+                <Brand markClassName="h-6 w-auto" />
               </div>
               <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setMobileOpen(false)}>
                 <X className="h-4 w-4" />

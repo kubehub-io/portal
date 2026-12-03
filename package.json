@@ -5,8 +5,8 @@
   "type": "module",
   "packageManager": "pnpm@12.8.1",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node scripts/generate-icons.mjs && next dev",
+    "build": "node scripts/generate-icons.mjs && next build",
     "start": "node scripts/start.ts",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -59,6 +59,7 @@
     "eslint-config-next": "16.4.6",
     "jsdom": "^31.0.1",
     "serve": "latest",
+    "sharp": "^0.35.5",
     "tailwindcss": "^4.3.5",
     "typescript": "5.9.3",
     "vitest": "^5.1.1"

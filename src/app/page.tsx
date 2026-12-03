@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react"
 import Link from "next/link"
 import { useTheme } from "@/components/theme-provider"
+import { LogoMark } from "@/components/brand/logo"
 import {
   generatePKCEChallenge,
   generateState,
@@ -94,7 +95,10 @@ function Header() {
   return (
     <header className={`header${scrolled ? " scrolled" : ""}`}>
       <div className="container header-inner">
-        <Link href="/" className="logo">KubeHub</Link>
+        <Link href="/" className="logo" aria-label="KubeHub home">
+          <LogoMark className="logo-mark h-8 w-auto" />
+          <span>KubeHub</span>
+        </Link>
         <nav className={`nav${mobileOpen ? " mobile-open" : ""}`}>
           <a href="https://docs.kubehub.io" className="nav-link">Docs</a>
           <a href="https://github.com/kubehub-io" className="nav-link">GitHub</a>
@@ -450,7 +454,10 @@ function FooterSection() {
     <footer className="footer">
       <div className="container footer-inner">
         <div className="footer-brand">
-          <div className="logo">KubeHub</div>
+          <div className="logo">
+            <LogoMark className="logo-mark h-8 w-auto" />
+            <span>KubeHub</span>
+          </div>
           <p className="footer-tagline">Your personal cloud, running on your own machine.</p>
         </div>
         <div className="footer-links">

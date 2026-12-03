@@ -17,6 +17,13 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "KubeHub",
   description: "Kubernetes Dashboard",
+  icons: {
+    icon: [
+      { url: "/kubehub-logo.svg", type: "image/svg+xml" },
+      { url: "/apple-icon.png", type: "image/png", sizes: "180x180" },
+    ],
+    apple: "/apple-icon.png",
+  },
   twitter: {
     card: "summary",
     title: "Kubehub",
