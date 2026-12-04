@@ -9,7 +9,7 @@ import { useTheme } from "@/components/theme-provider"
 import { SettingsFlyout } from "@/components/monitoring/settings-flyout"
 import { AlertWarningButton } from "@/components/monitoring/alert-warning-button"
 import { getConfig } from "@/lib/config"
-import { LogOut, Sun, Moon, Monitor, Activity } from "lucide-react"
+import { LogOut, Sun, Moon, Monitor, Activity, ChevronLeft, ChevronRight } from "lucide-react"
 import { redirect } from "next/navigation"
 import { SetupPrompts } from "@/components/layout/setup-prompts"
 
@@ -63,6 +63,7 @@ export function MonitoringButton() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, clearTokens } = useAuth()
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
 
   if (isLoading) {
     return (
@@ -78,10 +79,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <Sidebar />
+      <Sidebar collapsed={sidebarCollapsed} />
       <div className="flex flex-1 flex-col overflow-hidden">
         <header className="flex h-14 items-center justify-between border-b px-6">
-          <h1 className="text-lg font-semibold">KubeHub Dashboard</h1>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden h-8 w-8 text-muted-foreground md:inline-flex"
+              onClick={() => setSidebarCollapsed((value) => !value)}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {sidebarCollapsed ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
+                <ChevronLeft className="h-4 w-4" />
+              )}
+            </Button>
+            <h1 className="text-lg font-semibold">KubeHub Dashboard</h1>
+          </div>
           <div className="flex items-center gap-2">
             <AlertWarningButton />
             <ThemeToggle />

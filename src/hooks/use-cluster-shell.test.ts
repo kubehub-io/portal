@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@testing-library/react"
-import { useClusterShell } from "@/hooks/use-cluster-shell"
+import { applyShellSettings, readShellSettings, useClusterShell } from "@/hooks/use-cluster-shell"
 import { useAuthStore } from "@/stores/auth-store"
 import { useClusterStore } from "@/stores/cluster-store"
 
@@ -49,7 +49,22 @@ function mockClusterApi(initialConfig?: unknown, initialRawConfig?: string) {
       return json({ items: [] })
     }
     if (url.endsWith("/pods")) return json({ items: [] })
+    if (url.endsWith("/namespaces/agent-sandbox/configmaps")) {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { data?: Record<string, string> }
+        config = undefined
+        configRaw = body.data?.["config.json"]
+        return json(body, 201)
+      }
+      return json({ items: [] })
+    }
     if (url.includes("/namespaces/agent-sandbox/configmaps/shell-config-")) {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as { data?: Record<string, string> }
+        config = undefined
+        configRaw = body.data?.["config.json"]
+        return json({ data: { "config.json": configRaw } })
+      }
       return config === undefined && configRaw === undefined
         ? json({}, 404)
         : json({ data: { "config.json": configRaw ?? JSON.stringify(config) } })
@@ -328,5 +343,86 @@ describe("useClusterShell sandbox lifecycle", () => {
     expect(result.current.error).toContain('security.isolation "kata" is invalid')
     expect(result.current.error).toContain('expected "gvisor" or "usernamespace"')
     unmount()
+  })
+})
+
+describe("shell settings", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("reads the current settings from the per-user ConfigMap", async () => {
+    useAuthStore.setState({ accessToken: TOKEN, isAuthenticated: true })
+    useClusterStore.setState({ activeCluster: cluster as never })
+    mockClusterApi({
+      storage: { size: "3Gi", class: "fast" },
+      security: { isolation: "usernamespace" },
+    })
+
+    await expect(readShellSettings()).resolves.toEqual({
+      persistStorage: true,
+      storageSize: "3Gi",
+      storageClass: "fast",
+      isolation: "usernamespace",
+    })
+  })
+
+  it("creates the ConfigMap and deletes the Sandbox when settings change", async () => {
+    useAuthStore.setState({ accessToken: TOKEN, isAuthenticated: true })
+    useClusterStore.setState({ activeCluster: cluster as never })
+    const api = mockClusterApi()
+
+    await applyShellSettings({
+      persistStorage: true,
+      storageSize: "2Gi",
+      storageClass: "fast",
+      isolation: "usernamespace",
+    })
+
+    const post = api.requests.find(
+      (request) =>
+        request.url.endsWith("/namespaces/agent-sandbox/configmaps") &&
+        request.init?.method === "POST",
+    )
+    expect(post).toBeTruthy()
+    const body = JSON.parse(String(post?.init?.body)) as {
+      metadata: Record<string, unknown>
+      data: Record<string, string>
+    }
+    expect(body.metadata).toMatchObject({
+      name: "shell-config-alice",
+      namespace: "agent-sandbox",
+    })
+    expect(JSON.parse(body.data["config.json"])).toEqual({
+      storage: { size: "2Gi", class: "fast" },
+      security: { isolation: "usernamespace" },
+    })
+    expect(api.deletesOf("/sandboxes/portal-shell-alice")).toHaveLength(1)
+  })
+
+  it("updates an existing ConfigMap and omits storage when persistence is off", async () => {
+    useAuthStore.setState({ accessToken: TOKEN, isAuthenticated: true })
+    useClusterStore.setState({ activeCluster: cluster as never })
+    const api = mockClusterApi({ storage: {}, security: { isolation: "gvisor" } })
+
+    await applyShellSettings({
+      persistStorage: false,
+      storageSize: "1Gi",
+      isolation: "gvisor",
+    })
+
+    const patch = api.requests.find(
+      (request) =>
+        request.url.includes("/configmaps/shell-config-alice") &&
+        request.init?.method === "PATCH",
+    )
+    expect(patch).toBeTruthy()
+    const body = JSON.parse(String(patch?.init?.body)) as {
+      data: Record<string, string>
+    }
+    expect(JSON.parse(body.data["config.json"])).toEqual({
+      security: { isolation: "gvisor" },
+    })
+    expect(api.deletesOf("/sandboxes/portal-shell-alice")).toHaveLength(1)
   })
 })

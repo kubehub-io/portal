@@ -1,6 +1,7 @@
 .landing-page {
   --color-accent-blue: #2563eb;
   --color-accent-purple: #7c3aed;
+  --landing-bar-height: 3.75rem;
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
 
@@ -18,7 +19,7 @@
   left: 0;
   right: 0;
   z-index: 50;
-  padding: 0.75rem 0;
+  padding: 0;
   transition: background 0.3s, box-shadow 0.3s;
 }
 
@@ -32,6 +33,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: var(--landing-bar-height);
 }
 
 .landing-page .logo {
@@ -42,6 +44,15 @@
   font-weight: 800;
   letter-spacing: -0.03em;
   text-decoration: none;
+}
+
+.landing-page .header .logo {
+  height: 100%;
+}
+
+.landing-page .header .logo-mark {
+  height: 100%;
+  width: auto;
 }
 
 .landing-page .logo span {
@@ -744,6 +755,12 @@
   margin-bottom: 0.75rem;
   display: inline-flex;
   align-items: center;
+  height: var(--landing-bar-height);
+}
+
+.landing-page .footer-brand .logo-mark {
+  height: 100%;
+  width: auto;
 }
 
 .landing-page .footer-tagline {

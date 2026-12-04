@@ -18,7 +18,6 @@ import { useAPIDiscovery } from "@/hooks/use-api-discovery"
 import {
   Boxes,
   Loader2,
-  PanelLeftClose,
   PanelLeft,
   Settings2,
   Star,
@@ -59,29 +58,42 @@ function hrefPath(href: string): string {
   return idx === -1 ? href : href.slice(0, idx)
 }
 
-export function Sidebar() {
+export function Sidebar({ collapsed }: { collapsed: boolean }) {
   return (
-    <Suspense fallback={<SidebarFrame />}>
-      <SidebarContent />
+    <Suspense fallback={<SidebarFrame collapsed={collapsed} />}>
+      <SidebarContent collapsed={collapsed} />
     </Suspense>
   )
 }
 
-function SidebarFrame() {
+function SidebarFrame({ collapsed }: { collapsed: boolean }) {
   return (
-    <aside className="hidden h-full w-64 shrink-0 flex-col border-r bg-sidebar md:flex">
-      <div className="flex h-14 items-center gap-2 border-b px-4">
-        <Brand markClassName="h-6 w-auto" />
+    <aside
+      className={cn(
+        "hidden h-full shrink-0 flex-col border-r bg-sidebar md:flex",
+        collapsed ? "w-16" : "w-64",
+      )}
+    >
+      <div
+        className={cn(
+          "flex h-14 items-center border-b",
+          collapsed ? "justify-center px-0" : "gap-2 px-4",
+        )}
+      >
+        {collapsed ? (
+          <LogoMark className="h-14 w-auto shrink-0" />
+        ) : (
+          <Brand markClassName="h-14 w-auto" />
+        )}
       </div>
     </aside>
   )
 }
 
-function SidebarContent() {
+function SidebarContent({ collapsed }: { collapsed: boolean }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const { clusters, activeCluster, setActiveCluster, isLoading } = useClusters()
-  const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
 
@@ -340,20 +352,17 @@ function SidebarContent() {
           collapsed ? "w-16" : "w-64",
         )}
       >
-        <div className="flex h-14 items-center gap-2 border-b px-4">
-          {collapsed ? (
-            <LogoMark className="h-5 w-auto shrink-0" />
-          ) : (
-            <Brand markClassName="h-6 w-auto" />
+        <div
+          className={cn(
+            "flex h-14 items-center border-b",
+            collapsed ? "justify-center px-0" : "gap-2 px-4",
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="ml-auto h-6 w-6 shrink-0"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </Button>
+        >
+          {collapsed ? (
+            <LogoMark className="h-14 w-auto shrink-0" />
+          ) : (
+            <Brand markClassName="h-14 w-auto" />
+          )}
         </div>
 
         {!collapsed && <div className="border-b p-3">{clusterSelector}</div>}
@@ -369,7 +378,7 @@ function SidebarContent() {
           <aside className="relative flex h-full w-64 flex-col border-r bg-sidebar shadow-lg">
             <div className="flex h-14 items-center justify-between border-b px-4">
               <div className="flex items-center gap-2">
-                <Brand markClassName="h-6 w-auto" />
+                <Brand markClassName="h-14 w-auto" />
               </div>
               <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setMobileOpen(false)}>
                 <X className="h-4 w-4" />
