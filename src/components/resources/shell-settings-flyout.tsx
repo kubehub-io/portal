@@ -256,16 +256,6 @@ export function ShellSettingsFlyout({ onSaved }: { onSaved: () => void }) {
                             </span>
                           </SelectItem>
                         ))}
-                        {storageClassesLoading || storageClassesError ? (
-                          <SelectItem value="loading-error">
-                            <p className="p-1 text-xs text-muted-foreground">
-                              {storageClassesError ||
-                              storageClassesLoading
-                                ? "Error loading storage classes"
-                                : ""}
-                            </p>
-                          </SelectItem>
-                        ) : null}
                       </SelectContent>
                     </Select>
                   )}
