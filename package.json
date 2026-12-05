@@ -5,8 +5,9 @@
   "type": "module",
   "packageManager": "pnpm@12.8.1",
   "scripts": {
-    "dev": "node scripts/generate-icons.mjs && next dev",
-    "build": "node scripts/generate-icons.mjs && next build",
+    "dev": "node scripts/export-icons.mjs && next dev",
+    "build": "node scripts/export-icons.mjs && next build",
+    "icons": "node scripts/export-icons.mjs",
     "start": "node scripts/start.ts",
     "test": "vitest run",
     "test:watch": "vitest",

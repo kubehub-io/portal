@@ -399,6 +399,115 @@ async function readShellOptions(
   return parseShellConfig(raw, defaultImage, `${SANDBOX_NAMESPACE}/${CONFIG_MAP_PREFIX}${suffix}`)
 }
 
+/** User-facing shell settings, persisted as config.json in the per-user ConfigMap. */
+export interface ShellSettings {
+  persistStorage: boolean
+  storageSize: string
+  storageClass?: string
+  isolation: ShellIsolation
+}
+
+function shellContext() {
+  const cluster = useClusterStore.getState().activeCluster
+  const token = useAuthStore.getState().accessToken
+  if (!cluster || !token) throw new Error("No active cluster or not authenticated")
+  return {
+    token,
+    base: getK8sApiBase(cluster),
+    dns: cluster.status.publicDns,
+    suffix: subjectSuffix(),
+  }
+}
+
+/** Full ConfigMap reference shown in the settings flyout. */
+export function shellConfigMapRef(): string {
+  return `${SANDBOX_NAMESPACE}/${CONFIG_MAP_PREFIX}${subjectSuffix()}`
+}
+
+/** Load the current shell settings, falling back to the portal defaults. */
+export async function readShellSettings(): Promise<ShellSettings> {
+  const { base, token, dns, suffix } = shellContext()
+  const appConfig = await getConfig()
+  const defaultImage = appConfig.webShellConfig?.sandboxImage ?? DEFAULT_SANDBOX_IMAGE
+  const options = await readShellOptions(base, token, dns, suffix, defaultImage)
+  return {
+    persistStorage: options.storageEnabled,
+    storageSize: options.storageSize,
+    storageClass: options.storageClass,
+    isolation: options.isolation,
+  }
+}
+
+function shellConfigJson(settings: ShellSettings): string {
+  const config: Record<string, unknown> = {
+    security: { isolation: settings.isolation },
+  }
+  if (settings.persistStorage) {
+    const size = settings.storageSize.trim()
+    const storageClass = settings.storageClass?.trim()
+    config.storage = {
+      ...(size ? { size } : {}),
+      ...(storageClass ? { class: storageClass } : {}),
+    }
+  }
+  return JSON.stringify(config, null, 2)
+}
+
+/**
+ * Persist settings to the per-user ConfigMap, then delete the running Sandbox.
+ * The caller restarts the shell, which recreates the Sandbox from the new config.
+ */
+export async function applyShellSettings(settings: ShellSettings): Promise<void> {
+  const { base, token, dns, suffix } = shellContext()
+  await ensureSandboxNamespace(base, token, dns)
+
+  const name = `${CONFIG_MAP_PREFIX}${suffix}`
+  const url = `${base}/api/v1/namespaces/${SANDBOX_NAMESPACE}/configmaps/${name}`
+  const raw = shellConfigJson(settings)
+
+  try {
+    await requestJson(url, token, dns)
+    await requestJson(url, token, dns, {
+      method: "PATCH",
+      body: JSON.stringify({ data: { [CONFIG_MAP_KEY]: raw } }),
+    })
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.startsWith("GET 404")) throw error
+    try {
+      await requestJson(`${base}/api/v1/namespaces/${SANDBOX_NAMESPACE}/configmaps`, token, dns, {
+        method: "POST",
+        body: JSON.stringify({
+          apiVersion: "v1",
+          kind: "ConfigMap",
+          metadata: { name, namespace: SANDBOX_NAMESPACE },
+          data: { [CONFIG_MAP_KEY]: raw },
+        }),
+      })
+    } catch (postError) {
+      // Another tab may have created the ConfigMap between GET and POST.
+      if (!(postError instanceof Error) || !postError.message.startsWith("POST 409")) throw postError
+      await requestJson(url, token, dns, {
+        method: "PATCH",
+        body: JSON.stringify({ data: { [CONFIG_MAP_KEY]: raw } }),
+      })
+    }
+  }
+
+  await deleteShellSandbox()
+}
+
+/** Delete the per-user Sandbox, leaving its ConfigMap and workspace PVC intact. */
+export async function deleteShellSandbox(): Promise<void> {
+  const { base, token, dns, suffix } = shellContext()
+  if (activeLease?.timer) clearInterval(activeLease.timer)
+  activeLease = null
+  await deleteResource(
+    `${base}/apis/${SANDBOX_API}/namespaces/${SANDBOX_NAMESPACE}/${SANDBOX_RESOURCE}/${SANDBOX_NAME_PREFIX}${suffix}`,
+    token,
+    dns,
+  )
+}
+
 /** Pod-template settings go into an annotation so config edits recreate the Sandbox. */
 function configFingerprint(options: ShellOptions): string {
   const input = JSON.stringify([options.storageEnabled, options.isolation, options.image])

@@ -42,8 +42,14 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 public/dev.config.json
-# generated from public/kubehub-logo.svg
+# generated from src/assets/logo.svg and src/assets/logo-black.svg
+public/favicon.ico
+public/favicon.svg
+public/favicon-16x16.png
+public/favicon-32x32.png
 public/apple-icon.png
+public/icon-192x192.png
+public/icon-512x512.png
 
 # mock server self-signed certs
 .mock-certs/

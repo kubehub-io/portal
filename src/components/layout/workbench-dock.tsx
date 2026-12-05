@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react"
 import { AgentChat } from "@/components/chat/agent-chat"
 import { ApplyPanel } from "@/components/apply/apply-panel"
 import { ClusterShell, type ClusterShellWorkbenchStatus } from "@/components/resources/cluster-shell"
+import { ShellSettingsFlyout } from "@/components/resources/shell-settings-flyout"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useWorkbenchStore, type WorkbenchPanel } from "@/stores/workbench-store"
@@ -61,9 +62,15 @@ export function WorkbenchPanel() {
 
   const panelRef = useRef<HTMLElement>(null)
   const [shellStatus, setShellStatus] = useState<ClusterShellWorkbenchStatus | null>(null)
+  const [shellKey, setShellKey] = useState(0)
 
   const handleShellStatusChange = useCallback((status: ClusterShellWorkbenchStatus) => {
     setShellStatus(status)
+  }, [])
+
+  const handleShellSettingsSaved = useCallback(() => {
+    setShellStatus(null)
+    setShellKey((key) => key + 1)
   }, [])
 
   const clampHeight = useCallback((next: number, containerHeight: number) => {
@@ -190,6 +197,7 @@ export function WorkbenchPanel() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-0.5">
+          {active === "shell" && <ShellSettingsFlyout onSaved={handleShellSettingsSaved} />}
           <Button
             variant="ghost"
             size="icon"
@@ -216,7 +224,11 @@ export function WorkbenchPanel() {
       <div className="min-h-0 flex-1 overflow-hidden">
         {active === "chat" && <AgentChat embedded />}
         {active === "shell" && (
-          <ClusterShell compactHeader onStatusChange={handleShellStatusChange} />
+          <ClusterShell
+            key={shellKey}
+            compactHeader
+            onStatusChange={handleShellStatusChange}
+          />
         )}
         {active === "apply" && (
           <div className="h-full overflow-y-auto p-3">
