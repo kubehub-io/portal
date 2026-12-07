@@ -102,6 +102,7 @@ function Header() {
         <nav className={`nav${mobileOpen ? " mobile-open" : ""}`}>
           <a href="https://docs.kubehub.io" className="nav-link">Docs</a>
           <a href="https://github.com/kubehub-io" className="nav-link">GitHub</a>
+          <Link href="/support" className="nav-link">Support</Link>
           <ThemeToggle />
           <LoginButton className="btn btn-primary nav-cta" />
         </nav>
@@ -465,6 +466,7 @@ function FooterSection() {
             <h4 className="footer-col-title">Resources</h4>
             <a href="https://docs.kubehub.io" className="footer-link">Docs</a>
             <a href="https://github.com/kubehub-io" className="footer-link">GitHub</a>
+            <Link href="/support" className="footer-link">Support</Link>
           </div>
           <div className="footer-col">
             <h4 className="footer-col-title">Contact</h4>
@@ -472,7 +474,8 @@ function FooterSection() {
           </div>
           <div className="footer-col">
             <h4 className="footer-col-title">Legal</h4>
-            <a href="/privacy" className="footer-link">Privacy</a>
+            <Link href="/privacy" className="footer-link">Privacy</Link>
+            <Link href="/terms" className="footer-link">Terms</Link>
           </div>
         </div>
       </div>
