@@ -1,6 +1,8 @@
 "use client"
 
+import { Plus } from "lucide-react"
 import { useState } from "react"
+import { Button } from "@/components/ui/button"
 import { ResourceList } from "@/components/resources/resource-list"
 import { HttpRouteRules } from "@/components/resources/http-route-details"
 import { HostnameList } from "@/components/resources/hostname-list"
@@ -9,6 +11,7 @@ import { useClusterStore } from "@/stores/cluster-store"
 import { ResourceYamlEditDialog, EditResourceButton } from "@/components/yaml/resource-yaml-edit-dialog"
 import { DeleteResourceButton } from "@/components/resources/delete-resource-button"
 import { ResourcePageHeader } from "@/components/resources/resource-page-header"
+import { HubHttpRouteCreateDialog } from "@/components/resources/hubhttroute-create-dialog"
 import { type ResourceDescriptor } from "@/lib/api/k8s-client"
 
 interface HubHttpRouteBackendRef {
@@ -70,6 +73,7 @@ export default function HubHttpRoutesPage() {
   }
 
   const [editTarget, setEditTarget] = useState<{ name: string; namespace?: string } | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
 
   const columns = [
     { key: "metadata.name", label: "Name" },
@@ -96,6 +100,12 @@ export default function HubHttpRoutesPage() {
         title="HubHttpRoutes"
         subtitle={activeCluster ? `${activeCluster.metadata.name} / hubhttproutes` : "No active cluster"}
         docsHref="https://docs.kubehub.io/use_hubhttproute/"
+        actions={activeCluster ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4 mr-2" />
+            Create
+          </Button>
+        ) : undefined}
       />
       <ResourceList
         columns={columns}
@@ -137,6 +147,11 @@ export default function HubHttpRoutesPage() {
         namespace={editTarget?.namespace}
         queryKey="hubhttproutes"
         title="Edit HubHttpRoute"
+      />
+
+      <HubHttpRouteCreateDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
       />
     </div>
   )

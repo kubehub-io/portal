@@ -202,8 +202,10 @@ export function getGatewayNavItems(discovery?: APIDiscoveryResult): NavItem[] {
     group: string
     kinds: string[]
     icon: LucideIcon
+    /** Curated page href. HTTPRoute has one (with a create flow); the rest use the generic viewer. */
+    href?: string
   }[] = [
-    { id: "gateway-httproute", label: "HttpRoute", group: gatewayGroup, kinds: ["HTTPRoute", "HttpRoute"], icon: Route },
+    { id: "gateway-httproute", label: "HttpRoute", group: gatewayGroup, kinds: ["HTTPRoute", "HttpRoute"], icon: Route, href: "/dashboard/httproutes" },
     { id: "gateway-gateway", label: "Gateway", group: gatewayGroup, kinds: ["Gateway"], icon: Network },
     {
       id: "gateway-hub-profile",
@@ -230,7 +232,7 @@ export function getGatewayNavItems(discovery?: APIDiscoveryResult): NavItem[] {
     return [{
       id: target.id,
       label: target.label,
-      href: resourceTypeHref(resource),
+      href: target.href ?? resourceTypeHref(resource),
       icon: target.icon,
       k8sPlural: resource.plural,
       k8sGroup: resource.group,

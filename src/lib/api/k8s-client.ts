@@ -1,4 +1,5 @@
 import { useAuthStore } from "@/stores/auth-store"
+import { isClusterCreating } from "@/stores/cluster-store"
 import type { Cluster } from "@/stores/cluster-store"
 
 export function getK8sApiBase(cluster: Cluster): string {
@@ -68,6 +69,9 @@ async function discoverGroupResources(
 }
 
 export async function discoverAPI(cluster: Cluster): Promise<APIDiscoveryResult> {
+  if (isClusterCreating(cluster)) {
+    throw new Error("Cluster is still being created, please wait before accessing dataplane resources")
+  }
   const clusterDns = cluster.status.publicDns
   const accessToken = useAuthStore.getState().accessToken
   const headers: Record<string, string> = {
@@ -191,6 +195,9 @@ async function k8sFetch(
   path: string,
   options: RequestInit = {},
 ): Promise<Response> {
+  if (isClusterCreating(cluster)) {
+    throw new Error("Cluster is still being created, please wait before accessing dataplane resources")
+  }
   const clusterDns = cluster.status.publicDns
   const accessToken = useAuthStore.getState().accessToken
   if (!accessToken) throw new Error("Not authenticated")
@@ -246,6 +253,9 @@ export async function streamPodLogs(
   containerName?: string,
   signal?: AbortSignal,
 ): Promise<Response> {
+  if (isClusterCreating(cluster)) {
+    throw new Error("Cluster is still being created, please wait before accessing dataplane resources")
+  }
   const clusterDns = cluster.status.publicDns
   const accessToken = useAuthStore.getState().accessToken
   if (!accessToken) throw new Error("Not authenticated")

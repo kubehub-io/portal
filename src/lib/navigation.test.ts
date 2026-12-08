@@ -104,7 +104,7 @@ describe("getGatewayNavItems", () => {
     ]))).toEqual([])
   })
 
-  it("returns discovered Gateway resources as custom-resource links", () => {
+  it("returns discovered Gateway resources, linking HttpRoute to its curated page", () => {
     const items = getGatewayNavItems(gatewayDiscovery([
       { name: "gateways", kind: "Gateway" },
       { name: "httproutes", kind: "HTTPRoute" },
@@ -112,7 +112,7 @@ describe("getGatewayNavItems", () => {
 
     expect(items.map(({ label }) => label)).toEqual(["HttpRoute", "Gateway", "HubGatewayProfile"])
     expect(items.map(({ href }) => href)).toEqual([
-      "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FHTTPRoute",
+      "/dashboard/httproutes",
       "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FGateway",
       "/dashboard/custom-resources?type=gateway.kubehub.io%2Fv1alpha1%2FHubGatewayProfile",
     ])

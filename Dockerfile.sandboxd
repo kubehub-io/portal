@@ -8,8 +8,9 @@ USER root
 # Set by BuildKit; docker only ever asks for the host architecture, so the
 # default keeps a plain `docker build` working outside CI.
 ARG TARGETARCH=amd64
-ARG KUBECTL_VERSION=1.36.6
-ARG HELM_VERSION=3.22.1
+ARG KUBECTL_VERSION=1.37.3
+ARG HELM_VERSION=3.22.2
+ARG FLUX_VERSION=2.10.1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -50,6 +51,18 @@ RUN set -eux; \
     tar -xzf /tmp/cilium.tar.gz -C /usr/local/bin; \
     rm /tmp/cilium.tar.gz
 
+# Flux CLI.
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+        amd64|arm64) ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/flux.tar.gz \
+        "https://github.com/fluxcd/flux2/releases/download/v${FLUX_VERSION#v}/flux_${FLUX_VERSION#v}_linux_${TARGETARCH}.tar.gz"; \
+    tar -xzf /tmp/flux.tar.gz -C /tmp flux; \
+    install -m 0755 /tmp/flux /usr/local/bin/flux; \
+    rm -f /tmp/flux.tar.gz /tmp/flux
+
 # KubeHub CLI.
 RUN set -eux; \
     case "${TARGETARCH}" in \
@@ -70,6 +83,7 @@ RUN set -eux; \
     kubectl version --client=true; \
     helm version --short; \
     cilium version; \
+    flux --version; \
     kubehubcli --help >/dev/null; \
     curl --version >/dev/null; \
     nc -h 2>&1 | head -1

@@ -1,7 +1,7 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { useClusterStore } from "@/stores/cluster-store"
+import { useClusterStore, isClusterCreating } from "@/stores/cluster-store"
 import { useAuthStore } from "@/stores/auth-store"
 import {
   listClusterScopedResources,
@@ -23,7 +23,7 @@ export function useK8sClusterResources<T = K8sResource>(
     queryKey: [queryKey, activeCluster?.metadata.name, activeCluster?.status.publicDns, desc.group, desc.version],
     queryFn: () =>
       listClusterScopedResources<T>(activeCluster!, desc),
-    enabled: !!activeCluster && isAuthenticated,
+    enabled: !!activeCluster && isAuthenticated && !isClusterCreating(activeCluster),
     refetchInterval: 10_000,
   })
 }
@@ -40,7 +40,7 @@ export function useK8sNamespaceResources<T = K8sResource>(
     queryKey: [queryKey, activeCluster?.metadata.name, activeCluster?.status.publicDns, namespace, desc.group, desc.version],
     queryFn: () =>
       listNamespaceScopedResources<T>(activeCluster!, namespace, desc),
-    enabled: !!activeCluster && isAuthenticated && !!namespace,
+    enabled: !!activeCluster && isAuthenticated && !!namespace && !isClusterCreating(activeCluster),
     refetchInterval: 10_000,
   })
 }
@@ -52,7 +52,7 @@ export function useK8sEvents(namespace?: string, refreshKey?: number) {
   return useQuery<K8sResourceList>({
     queryKey: ["events", activeCluster?.metadata.name, activeCluster?.status.publicDns, namespace, refreshKey],
     queryFn: () => listEvents(activeCluster!, namespace),
-    enabled: !!activeCluster && isAuthenticated,
+    enabled: !!activeCluster && isAuthenticated && !isClusterCreating(activeCluster),
     refetchInterval: 15_000,
   })
 }
