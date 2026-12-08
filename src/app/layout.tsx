@@ -3,6 +3,12 @@ import { Geist, Geist_Mono } from "next/font/google"
 import "./globals.css"
 import "@xterm/xterm/css/xterm.css"
 import { Providers } from "@/components/providers"
+import twitterCardImage from "@/assets/twitter-card.png"
+
+const SITE_URL = "https://kubehub.io"
+const SITE_TITLE = "KubeHub"
+const SITE_DESCRIPTION =
+  "Managed Kubernetes, Bring your own node from anywhere, local friendly."
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,8 +21,9 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "KubeHub",
-  description: "Kubernetes Dashboard",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -27,10 +34,28 @@ export const metadata: Metadata = {
     ],
     apple: [{ url: "/apple-icon.png", type: "image/png", sizes: "180x180" }],
   },
+  openGraph: {
+    type: "website",
+    siteName: SITE_TITLE,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: SITE_URL,
+    images: [
+      {
+        url: twitterCardImage.src,
+        width: twitterCardImage.width,
+        height: twitterCardImage.height,
+        alt: SITE_TITLE,
+      },
+    ],
+  },
   twitter: {
-    card: "summary",
-    title: "Kubehub",
-    description: "Managed Kubernetes, Bring your own node from anywhere, local friendly.",
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [twitterCardImage.src],
+    // `site` / `creator` are optional @handles — omitted until a real
+    // Twitter/X account is configured.
   },
 }
 
