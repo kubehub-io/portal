@@ -31,7 +31,7 @@ export function ResourcePageHeader({
     <div className="flex items-center justify-between gap-4">
       <div>
         <h2 className="text-2xl font-bold tracking-tight">{title}</h2>
-        <p className="text-muted-foreground">{subtitle}</p>
+        <div className="text-muted-foreground">{subtitle}</div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {actions}

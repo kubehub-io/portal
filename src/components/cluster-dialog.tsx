@@ -39,7 +39,7 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
 
   const [name, setName] = useState("")
   const [region, setRegion] = useState("us-east-1")
-  const [storageProfile, setStorageProfile] = useState(mode === "edit" && cluster ? cluster.spec.storageProfile?.backend ?? "none" : "none")
+  const [storageProfile, setStorageProfile] = useState(mode === "edit" && cluster ? cluster.spec.storageProfile?.backend ?? "none" : "local-path-provisioner")
   const [monitoringEnabled, setMonitoringEnabled] = useState(mode === "edit" && cluster ? cluster.spec.monitoringProfile?.enabled === true : false)
   const [podCIDR, setPodCIDR] = useState(mode === "edit" && cluster ? cluster.spec.network?.podCIDR ?? "" : "")
   const [serviceCIDR, setServiceCIDR] = useState(mode === "edit" && cluster ? cluster.spec.network?.serviceCIDR ?? "" : "")
@@ -78,6 +78,7 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
               cni,
             },
             storageProfile: { backend: storageProfile === "none" ? "" : storageProfile },
+            monitoringProfile: { enabled: monitoringEnabled },
             managedControllerProfile: { enabledControllers },
           },
         })
@@ -111,11 +112,11 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
           <DialogTitle>{mode === "create" ? "Create Cluster" : `Cluster Settings — ${cluster?.metadata.name}`}</DialogTitle>
         </DialogHeader>
         <Tabs defaultValue="general" className="mt-2">
-          <TabsList className={`grid w-full ${mode === "edit" ? "grid-cols-5" : "grid-cols-4"}`}>
+          <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="general">General</TabsTrigger>
             <TabsTrigger value="network">Network</TabsTrigger>
             <TabsTrigger value="storage">Storage</TabsTrigger>
-            {mode === "edit" && <TabsTrigger value="monitoring">Monitoring</TabsTrigger>}
+            <TabsTrigger value="monitoring">Monitoring</TabsTrigger>
             <TabsTrigger value="controllers">Operators</TabsTrigger>
           </TabsList>
 
@@ -212,8 +213,8 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="longhorn">Longhorn</SelectItem>
                   <SelectItem value="local-path-provisioner">Local Path Provisioner</SelectItem>
+                  <SelectItem value="longhorn">Longhorn</SelectItem>
                   <SelectItem value="none">None (self-managed)</SelectItem>
                 </SelectContent>
               </Select>
@@ -247,18 +248,16 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
             )}
           </TabsContent>
 
-          {mode === "edit" && (
-            <TabsContent value="monitoring" className="space-y-4 pt-4">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="monitoringEnabled"
-                  checked={monitoringEnabled}
-                  onCheckedChange={(v) => setMonitoringEnabled(v === true)}
-                />
-                <Label htmlFor="monitoringEnabled" className="cursor-pointer text-sm">Enable monitoring</Label>
-              </div>
-            </TabsContent>
-          )}
+          <TabsContent value="monitoring" className="space-y-4 pt-4">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="monitoringEnabled"
+                checked={monitoringEnabled}
+                onCheckedChange={(v) => setMonitoringEnabled(v === true)}
+              />
+              <Label htmlFor="monitoringEnabled" className="cursor-pointer text-sm">Enable monitoring</Label>
+            </div>
+          </TabsContent>
 
           <TabsContent value="controllers" className="space-y-4 pt-4">
             <div className="flex items-center gap-2">

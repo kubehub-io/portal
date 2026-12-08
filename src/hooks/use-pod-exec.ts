@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useClusterStore } from "@/stores/cluster-store"
+import { useClusterStore, isClusterCreating } from "@/stores/cluster-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { getK8sApiBase } from "@/lib/api/k8s-client"
 
@@ -41,6 +41,7 @@ export function usePodExec({ namespace, podName, containerName, command }: UsePo
     const cluster = useClusterStore.getState().activeCluster
     const token = useAuthStore.getState().accessToken
     if (!cluster || !token) return null
+    if (isClusterCreating(cluster)) return null
 
     const cmds = getCommand()
     if (!cmds) return null

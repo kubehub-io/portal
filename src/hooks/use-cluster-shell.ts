@@ -5,7 +5,7 @@ import { getK8sApiBase } from "@/lib/api/k8s-client"
 import { decodeToken } from "@/lib/auth/pkce"
 import { getConfig } from "@/lib/config"
 import { useAuthStore } from "@/stores/auth-store"
-import { useClusterStore } from "@/stores/cluster-store"
+import { useClusterStore, isClusterCreating } from "@/stores/cluster-store"
 
 const SANDBOX_NAMESPACE = "agent-sandbox"
 const SANDBOX_RUNTIME_CLASS = "gvisor"
@@ -411,6 +411,7 @@ function shellContext() {
   const cluster = useClusterStore.getState().activeCluster
   const token = useAuthStore.getState().accessToken
   if (!cluster || !token) throw new Error("No active cluster or not authenticated")
+  if (isClusterCreating(cluster)) throw new Error("Cluster is still being created, please wait before opening a shell")
   return {
     token,
     base: getK8sApiBase(cluster),
@@ -873,6 +874,10 @@ export function useClusterShell() {
     const token = useAuthStore.getState().accessToken
     if (!cluster || !token) {
       setState((s) => ({ ...s, phase: "error", error: "No active cluster or not authenticated" }))
+      return
+    }
+    if (isClusterCreating(cluster)) {
+      setState((s) => ({ ...s, phase: "error", error: "Cluster is still being created, please wait before opening a shell" }))
       return
     }
     const enabledControllers = cluster.spec.managedControllerProfile?.enabledControllers ?? []

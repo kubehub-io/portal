@@ -83,6 +83,10 @@ function saveActiveCluster(cluster: Cluster | null) {
   } catch { }
 }
 
+export function isClusterCreating(cluster: Cluster | null): boolean {
+  return cluster?.status.state === "Creating"
+}
+
 export const useClusterStore = create<ClusterState>((set, get) => ({
   clusters: [],
   activeCluster: null,

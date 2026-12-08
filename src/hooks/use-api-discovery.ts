@@ -1,7 +1,7 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { useClusterStore } from "@/stores/cluster-store"
+import { useClusterStore, isClusterCreating } from "@/stores/cluster-store"
 import { discoverAPI, type APIDiscoveryResult } from "@/lib/api/k8s-client"
 import { useAuthStore } from "@/stores/auth-store"
 
@@ -37,7 +37,7 @@ export function useAPIDiscovery(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ["api-discovery", activeCluster?.metadata.name, activeCluster?.status.publicDns],
     queryFn: () => discoverAPI(activeCluster!),
-    enabled: !!activeCluster && isAuthenticated && options?.enabled !== false,
+    enabled: !!activeCluster && isAuthenticated && !isClusterCreating(activeCluster) && options?.enabled !== false,
     staleTime: 5 * 60 * 1000,
   })
 }

@@ -1,5 +1,6 @@
 "use client"
 
+import { useCallback, useState } from "react"
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowRight, Bot, Server } from "lucide-react"
@@ -13,6 +14,13 @@ type PromptId = "cluster" | "node"
 export function SetupPrompts() {
   const { clusters, activeCluster, isLoading: clustersLoading } = useClusters()
 
+  // Dismissal is scoped to a specific prompt instance. SetupPrompts lives in
+  // the dashboard layout (AppShell) and never unmounts on navigation, so a
+  // plain boolean here would suppress every later prompt for the whole
+  // session — e.g. dismissing "create a cluster" would also hide the
+  // "add your first node" prompt once the cluster exists.
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null)
+
   const nodesQuery = useQuery({
     queryKey: ["setup-prompt-nodes", activeCluster?.metadata.name],
     queryFn: () => listControlPlaneNodes(activeCluster!.metadata.name),
@@ -21,20 +29,32 @@ export function SetupPrompts() {
     refetchInterval: 10_000,
   })
 
-  if (clustersLoading) return null
-
-  const prompt: PromptId | null =
-    clusters.length === 0
+  const prompt: PromptId | null = clustersLoading
+    ? null
+    : clusters.length === 0
       ? "cluster"
       : activeCluster && nodesQuery.isSuccess && nodesQuery.data.length === 0
         ? "node"
         : null
 
+  const dismissalKey =
+    prompt === "cluster"
+      ? "cluster"
+      : prompt === "node"
+        ? `node:${activeCluster?.metadata.name ?? ""}`
+        : null
+
+  const handleCreateClick = useCallback(() => {
+    if (dismissalKey) setDismissedKey(dismissalKey)
+  }, [dismissalKey])
+
+  if (clustersLoading) return null
   if (!prompt) return null
+  if (dismissedKey !== null && dismissedKey === dismissalKey) return null
 
   return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-14 z-30 flex justify-end md:inset-x-auto md:right-6 md:w-[min(32rem,calc(100vw-3rem))]">
-      <Card className="pointer-events-auto w-full border-primary/30 shadow-lg">
+    <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center p-4">
+      <Card className="pointer-events-auto w-full max-w-[32rem] border-primary/30 shadow-lg">
         <CardHeader className="flex-row items-start space-y-0 pb-3">
           <div className="flex items-start gap-3">
             <div className="rounded-md bg-primary/10 p-2 text-primary">
@@ -55,7 +75,10 @@ export function SetupPrompts() {
 
         <CardContent className="pt-0">
           <div className="flex justify-end">
-            <Button asChild>
+            <Button
+              asChild
+              onClick={handleCreateClick}
+            >
               {prompt === "cluster" ? (
                 <Link href="/dashboard/clusters?create=1">Create Cluster <ArrowRight className="h-4 w-4" /></Link>
               ) : (
