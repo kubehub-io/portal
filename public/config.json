@@ -2,11 +2,10 @@
   "apiUrl": "https://api.kubehub.io",
   "oidcConfig": {
     "issuer": "https://login.kubehub.io/realms/Kubehub",
-    "clientId": "publicClient"
+    "clientId": "portal"
   },
   "webShellConfig": {
-    "image": "ghcr.io/kubehub-io/portal-webshell:main-20260910-13",
-    "sandboxImage": "ghcr.io/kubehub-io/portal-sandboxd:main-20261112-6",
+    "sandboxImage": "ghcr.io/kubehub-io/portal-sandboxd:main-20261208-8",
     "specVersion": "1"
   },
   "monitoringConfig": {

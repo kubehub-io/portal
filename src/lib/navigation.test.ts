@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { getGatewayNavItems } from "@/lib/navigation"
 import {
+  availableResourceTypeNavIds,
   getNavItem,
   getNavItemForPlural,
   isNavItemActive,
   NAV_ITEMS,
+  resourceTypeFavoriteAvailability,
   resourceTypeHref,
   resourceTypeNavId,
 } from "@/lib/navigation"
@@ -116,5 +118,47 @@ describe("getGatewayNavItems", () => {
       "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FGateway",
       "/dashboard/custom-resources?type=gateway.kubehub.io%2Fv1alpha1%2FHubGatewayProfile",
     ])
+  })
+})
+
+describe("resource type favorite availability", () => {
+  const discovery = gatewayDiscovery([{ name: "widgets", kind: "Widget" }])
+  const availableIds = availableResourceTypeNavIds(discovery)
+  const widgetFavorite = { id: "crd:gateway.networking.k8s.io/v1/Widget" }
+  const gadgetFavorite = { id: "crd:example.com/v1/Gadget" }
+
+  it("collects the nav ids discovery serves, and stays unknown before it loads", () => {
+    expect(availableResourceTypeNavIds()).toBeNull()
+    expect(availableIds).toEqual(new Set([
+      "crd:gateway.networking.k8s.io/v1/Widget",
+      "crd:gateway.kubehub.io/v1alpha1/HubGatewayProfile",
+    ]))
+  })
+
+  it("keeps a favorite reachable when the cluster serves its resource type", () => {
+    expect(resourceTypeFavoriteAvailability(widgetFavorite, availableIds, false)).toEqual({ unreachable: false })
+  })
+
+  it("disables a favorite whose resource type the switched-to cluster lacks", () => {
+    expect(resourceTypeFavoriteAvailability(gadgetFavorite, availableIds, false)).toEqual({
+      unreachable: true,
+      reason: "Not available on this cluster",
+    })
+  })
+
+  it("does not disable favorites while discovery is unknown", () => {
+    expect(resourceTypeFavoriteAvailability(gadgetFavorite, null, false)).toEqual({ unreachable: false })
+  })
+
+  it("disables favorites on a stopped cluster even when the type exists", () => {
+    expect(resourceTypeFavoriteAvailability(widgetFavorite, availableIds, true)).toEqual({
+      unreachable: true,
+      reason: "Cluster is stopped",
+    })
+    expect(resourceTypeFavoriteAvailability(widgetFavorite, null, true).unreachable).toBe(true)
+  })
+
+  it("leaves built-in favorites to nav availability", () => {
+    expect(resourceTypeFavoriteAvailability({ id: "pods" }, new Set<string>(), true)).toEqual({ unreachable: false })
   })
 })

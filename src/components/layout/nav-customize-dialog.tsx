@@ -15,7 +15,14 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
-import { NAV_GROUPS, NAV_ITEMS, resourceTypeHref, resourceTypeNavId } from "@/lib/navigation"
+import {
+  NAV_GROUPS,
+  NAV_ITEMS,
+  availableResourceTypeNavIds,
+  resourceTypeFavoriteAvailability,
+  resourceTypeHref,
+  resourceTypeNavId,
+} from "@/lib/navigation"
 import {
   navItemToFavorite,
   resourceTypeToFavorite,
@@ -110,6 +117,12 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
 
   const favoriteIds = useMemo(() => new Set(favorites.map((f) => f.id)), [favorites])
 
+  // Pinned resource types the active cluster cannot serve (e.g. after a
+  // cluster switch) are greyed out in the sidebar; mirror that here. Null
+  // while discovery is unknown, so nothing is flagged prematurely.
+  const availableIds = useMemo(() => availableResourceTypeNavIds(discovery), [discovery])
+  const isClusterStopped = activeCluster?.status?.state?.toLowerCase() === "stopped"
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl">
@@ -139,6 +152,9 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
                   <FavoriteRow
                     key={fav.id}
                     favorite={fav}
+                    unavailableReason={
+                      resourceTypeFavoriteAvailability(fav, availableIds, isClusterStopped).reason
+                    }
                     onRemove={() => removeFavorite(fav.id)}
                   />
                 ))}
@@ -321,20 +337,33 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
 
 function FavoriteRow({
   favorite,
+  unavailableReason,
   onRemove,
 }: {
   favorite: FavoriteResource
+  unavailableReason?: string
   onRemove: () => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-accent/50">
+    <div
+      className={cn(
+        "flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-accent/50",
+        unavailableReason && "opacity-60",
+      )}
+    >
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{favorite.label}</span>
-        {favorite.group !== undefined && (
+        {unavailableReason ? (
           <span className="block truncate text-xs text-muted-foreground">
-            {favorite.group || "core"}
-            {favorite.version ? ` / ${favorite.version}` : ""}
+            {unavailableReason}
           </span>
+        ) : (
+          favorite.group !== undefined && (
+            <span className="block truncate text-xs text-muted-foreground">
+              {favorite.group || "core"}
+              {favorite.version ? ` / ${favorite.version}` : ""}
+            </span>
+          )
         )}
       </span>
       <Button

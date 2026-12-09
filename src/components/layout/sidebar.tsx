@@ -28,9 +28,11 @@ import {
 import {
   CUSTOM_RESOURCES_NAV_ITEM,
   NAV_GROUPS,
+  availableResourceTypeNavIds,
   getGatewayNavItems,
   getNavItem,
   isNavItemActive,
+  resourceTypeFavoriteAvailability,
 } from "@/lib/navigation"
 import {
   navItemToFavorite,
@@ -126,18 +128,33 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
     return expected ? searchParams.get("type") === expected : true
   }
 
+  // Resource-type favorites are pinned by API identity; after switching
+  // clusters the new cluster may not serve that type at all. Grey those out
+  // instead of linking into the generic viewer with nothing selected.
+  // `availableIds` is null until discovery loads, so favorites stay enabled
+  // rather than flickering disabled on every cluster switch.
+  const availableIds = useMemo(() => availableResourceTypeNavIds(discovery), [discovery])
+
   const favoriteItems: DisplayItem[] = favorites.map((fav: FavoriteResource) => {
     const navItem = getNavItem(fav.id)
+    const availability = resourceTypeFavoriteAvailability(fav, availableIds, isClusterStopped)
+    const coordinates =
+      fav.id.startsWith("crd:") && fav.group && fav.version && fav.kind
+        ? `${fav.kind} — ${fav.group}/${fav.version}`
+        : undefined
+    const tooltip = availability.unreachable && availability.reason
+      ? coordinates
+        ? `${coordinates} · ${availability.reason}`
+        : availability.reason
+      : coordinates
     return {
       id: fav.id,
       label: fav.label,
       href: fav.href,
       icon: navItem?.icon ?? Boxes,
-      unreachable: false,
-      tooltip:
-        fav.id.startsWith("crd:") && fav.group && fav.version && fav.kind
-          ? `${fav.kind} — ${fav.group}/${fav.version}`
-          : undefined,
+      unreachable: availability.unreachable,
+      reason: availability.reason,
+      tooltip,
     }
   })
 
@@ -467,19 +484,34 @@ function NavRow({
   tooltip,
 }: NavRowProps) {
   const Icon = item.icon
+  const isActive = active && !item.unreachable
   const row = (
     <Button
-      variant={active ? "secondary" : "ghost"}
+      variant={isActive ? "secondary" : "ghost"}
       size="sm"
       asChild
       className={cn(
         "w-full justify-start gap-2 px-2 text-sm font-normal",
         collapsed && "justify-center px-0",
-        active && "bg-accent font-medium",
-        item.unreachable && "opacity-50 pointer-events-none",
+        isActive && "bg-accent font-medium",
+        // Not pointer-events-none: the row must stay hoverable so the
+        // tooltip/title can explain why it is disabled. Navigation is
+        // blocked in onClick instead (Slot composes it ahead of the link's).
+        item.unreachable && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
       title={collapsed ? item.label : item.reason}
-      onClick={onNavigate}
+      aria-disabled={item.unreachable || undefined}
+      tabIndex={item.unreachable ? -1 : undefined}
+      onClick={(event) => {
+        if (item.unreachable) {
+          event.preventDefault()
+          return
+        }
+        onNavigate?.()
+      }}
+      onAuxClick={(event) => {
+        if (item.unreachable) event.preventDefault()
+      }}
     >
       <Link href={item.href}>
         <Icon className="h-4 w-4 shrink-0" />
