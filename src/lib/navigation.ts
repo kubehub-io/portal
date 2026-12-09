@@ -186,6 +186,43 @@ export function resourceTypeHref(entry: { group: string; version: string; kind: 
   return `${CUSTOM_RESOURCES_PATH}?${params.toString()}`
 }
 
+/**
+ * Nav ids (`crd:<group>/<version>/<kind>`) for every resource type the active
+ * cluster serves, or null while discovery hasn't loaded (initial load, a
+ * cluster that is still being created, or a failed discovery) — callers must
+ * not treat "unknown" as "missing".
+ */
+export function availableResourceTypeNavIds(
+  discovery?: APIDiscoveryResult,
+): Set<string> | null {
+  if (!discovery) return null
+  return new Set(buildResourceTypes(discovery).map((entry) => resourceTypeNavId(entry.key)))
+}
+
+export interface ResourceTypeFavoriteAvailability {
+  unreachable: boolean
+  reason?: string
+}
+
+/**
+ * Whether a pinned resource-type favorite can be served by the active
+ * cluster. Favorites are matched by their `crd:` id, which is stable across
+ * clusters and encodes the exact group/version/kind the generic viewer
+ * needs. Built-in favorites are unaffected (handled by nav availability),
+ * and an unloaded discovery never disables a favorite.
+ */
+export function resourceTypeFavoriteAvailability(
+  favorite: { id: string },
+  availableIds: Set<string> | null,
+  clusterStopped: boolean,
+): ResourceTypeFavoriteAvailability {
+  if (!favorite.id.startsWith("crd:")) return { unreachable: false }
+  if (clusterStopped) return { unreachable: true, reason: "Cluster is stopped" }
+  if (!availableIds) return { unreachable: false }
+  if (availableIds.has(favorite.id)) return { unreachable: false }
+  return { unreachable: true, reason: "Not available on this cluster" }
+}
+
 /** Gateway API resource pages surfaced directly in the Network group when installed. */
 export function getGatewayNavItems(discovery?: APIDiscoveryResult): NavItem[] {
   if (!discovery) return []

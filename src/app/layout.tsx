@@ -8,7 +8,7 @@ import twitterCardImage from "@/assets/twitter-card.png"
 const SITE_URL = "https://kubehub.io"
 const SITE_TITLE = "KubeHub"
 const SITE_DESCRIPTION =
-  "Managed Kubernetes, Bring your own node from anywhere, local friendly."
+  "Managed Kubernetes experience, onboard node from anywhere, local friendly."
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
