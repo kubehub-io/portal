@@ -8,6 +8,82 @@ interface ClusterMetadata {
   etag?: string
 }
 
+/**
+ * Authentication/authorization profiles from swagger/controlplane-v202611.yaml
+ * (`AuthenticationProfile`, `AuthorizationProfile` and their nested schemas).
+ * When supplied on cluster update, each replaces the existing profile.
+ */
+export interface AuthenticationProfile {
+  oidcProviders?: OpenIDProvider[]
+}
+
+export interface OpenIDProvider {
+  name: string
+  issuer: OpenIDIssuer
+  claimValidationRules?: AuthenticationExpressionRule[]
+  claimMappings: ClaimMappings
+  userValidationRules?: AuthenticationExpressionRule[]
+}
+
+export interface OpenIDIssuer {
+  url: string
+  discoveryURL?: string
+  certificateAuthority?: string
+  audiences: string[]
+  audienceMatchPolicy?: "MatchAny"
+}
+
+export interface AuthenticationExpressionRule {
+  expression: string
+  message?: string
+}
+
+export interface ClaimMappings {
+  username: ClaimMapping
+  groups?: ClaimMapping
+  uid?: ClaimMapping
+  extra?: ExtraClaimMapping[]
+}
+
+export interface ClaimMapping {
+  claim?: string
+  prefix?: string
+  expression?: string
+}
+
+export interface ExtraClaimMapping {
+  key: string
+  valueExpression: string
+}
+
+export interface AuthorizationProfile {
+  rolebindings?: RBACRoleBinding[]
+}
+
+export interface RBACRoleBinding {
+  name: string
+  namespace?: string
+  roleRef: RBACRoleRef
+  subjects: RBACSubject[]
+}
+
+export interface RBACRoleRef {
+  kind: "Role" | "ClusterRole"
+  name: string
+}
+
+export interface RBACSubject {
+  kind: "User" | "Group" | "ServiceAccount"
+  name: string
+  namespace?: string
+}
+
+export interface ComponentProfile {
+  id?: string
+  version?: string
+  dependencies?: string[]
+}
+
 interface ClusterSpec {
   region: string
   network: {
@@ -20,6 +96,8 @@ interface ClusterSpec {
   storageProfile?: { backend?: string }
   monitoringProfile?: { enabled?: boolean }
   managedControllerProfile?: { enabledControllers?: string[] }
+  authentication?: AuthenticationProfile
+  authorization?: AuthorizationProfile
 }
 
 interface OperationError {
@@ -41,8 +119,8 @@ interface ClusterStatus {
   publicDns: string
   localDnsDomain?: string
   state?: string
-  controlPlaneComponents?: Record<string, { id?: string; version?: string }>
-  addonComponents?: Record<string, { id?: string; version?: string }>
+  controlPlaneComponents?: Record<string, ComponentProfile>
+  addonComponents?: Record<string, ComponentProfile>
   lastOperation?: LastOperation
 }
 

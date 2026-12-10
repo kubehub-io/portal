@@ -12,6 +12,7 @@ import { getConfig } from "@/lib/config"
 import { LogOut, Sun, Moon, Monitor, Activity, ChevronLeft, ChevronRight } from "lucide-react"
 import { redirect } from "next/navigation"
 import { SetupPrompts } from "@/components/layout/setup-prompts"
+import { stashReturnUrl } from "@/lib/auth/return-url"
 
 const nextTheme: Record<string, "light" | "dark" | "system"> = {
   system: "light",
@@ -74,6 +75,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
+    // Preserve deep links (e.g. /dashboard/jitApprove?requestToken=…) across
+    // the Keycloak redirect; the auth callback sends the user back here.
+    stashReturnUrl()
     redirect("/")
   }
 

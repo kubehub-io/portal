@@ -4,11 +4,12 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { BellRing, ChevronRight, Settings, Siren } from "lucide-react"
+import { BellRing, ChevronRight, KeyRound, Settings, Siren } from "lucide-react"
 
 export const ALERT_RULES_PATH = "/rules"
 export const NOTIFICATION_SETTINGS_PATH = "/alertconfig/default"
 export const NOTIFICATION_SETTINGS_LIST_PATH = "/alertconfig"
+export const PERSONAL_ACCESS_TOKENS_PATH = "/settings/personal-access-tokens"
 
 interface FlyoutItem {
   label: string
@@ -18,6 +19,12 @@ interface FlyoutItem {
 }
 
 const items: FlyoutItem[] = [
+  {
+    label: "Personal access tokens",
+    description: "API tokens for automation",
+    href: PERSONAL_ACCESS_TOKENS_PATH,
+    icon: <KeyRound className="h-4 w-4" />,
+  },
   {
     label: "Notification settings",
     description: "Routing and receivers for firing alerts",
@@ -46,7 +53,7 @@ export function SettingsFlyout() {
       <PopoverContent className="w-80 p-0">
         <div className="px-3 py-2">
           <p className="text-sm font-semibold">Settings</p>
-          <p className="text-xs text-muted-foreground">Alerting configuration</p>
+          <p className="text-xs text-muted-foreground">Account access and alerting configuration</p>
         </div>
         <div className="border-t p-1">
           {items.map((item) => (

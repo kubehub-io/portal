@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuthStore } from "@/stores/auth-store"
 import { exchangeCode } from "@/lib/auth/pkce"
+import { consumeReturnUrl } from "@/lib/auth/return-url"
 
 const PKCE_KEY = "kubehub:pkce"
 const STATE_KEY = "kubehub:state"
@@ -57,7 +58,7 @@ function CallbackHandler() {
           expiresIn: tokens.expires_in,
         })
       })
-      .then(() => router.replace("/dashboard"))
+      .then(() => router.replace(consumeReturnUrl() ?? "/dashboard"))
       .catch((err) => {
         queueMicrotask(() =>
           setError(`Token exchange failed: ${err instanceof Error ? err.message : String(err)}`),

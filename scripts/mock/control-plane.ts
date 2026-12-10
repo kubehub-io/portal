@@ -11,15 +11,63 @@ import { readBody, sendJson, sendText, type Handler } from "./util.ts"
 const API_BASE = "/apis/v202611"
 const API_VERSION = "v202611"
 
+interface MockPersonalAccessToken {
+  id: string
+  name: string
+  permissions: string[]
+  createdAt: string
+  expiresAt: string | null
+  revokedAt: string | null
+}
+
 interface MockState {
   clusters: MockCluster[]
   nodes: MockK8sObject[]
+  personalAccessTokens: MockPersonalAccessToken[]
 }
+
+const MOCK_PAT_PERMISSIONS = [
+  "cluster:create",
+  "cluster:read",
+  "cluster:update",
+  "cluster:delete",
+  "cluster:downloadKubeconfig",
+  "node:create",
+  "node:read",
+  "node:update",
+  "node:delete",
+  "node:bootstrap",
+  "nodeJoinToken:create",
+  "nodeReconcileToken:create",
+]
 
 function createState(): MockState {
   return {
     clusters: JSON.parse(JSON.stringify(MOCK_CLUSTERS)),
     nodes: JSON.parse(JSON.stringify(MOCK_NODES)),
+    personalAccessTokens: [
+      {
+        id: "mock-pat-example",
+        name: "example-ci",
+        permissions: ["cluster:create", "cluster:read"],
+        createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+        expiresAt: null,
+        revokedAt: null,
+      },
+    ],
+  }
+}
+
+function b64urlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url")
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> {
+  try {
+    const part = token.split(".")[1]
+    return part ? (JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>) : {}
+  } catch {
+    return {}
   }
 }
 
@@ -144,6 +192,129 @@ export function controlPlaneHandler(): Handler {
         token_type: "Bearer",
         expires_in: 600,
         scope: `cluster:${name}:node:join`,
+      })
+    }
+
+    if (path === `${API_BASE}/personalAccessTokens` && method === "GET") {
+      return sendJson(res, 200, state.personalAccessTokens)
+    }
+
+    if (path === `${API_BASE}/personalAccessTokens` && method === "POST") {
+      const body = JSON.parse((await readBody(req)).toString("utf8")) as {
+        name?: string
+        permissions?: string[]
+        expiresAt?: string
+      }
+      if (!body.name) return sendJson(res, 400, { message: "name is required" })
+      const info: MockPersonalAccessToken = {
+        id: `mock-pat-${Date.now()}`,
+        name: body.name,
+        permissions: body.permissions?.length ? body.permissions : [...MOCK_PAT_PERMISSIONS],
+        createdAt: new Date().toISOString(),
+        expiresAt: body.expiresAt ?? null,
+        revokedAt: null,
+      }
+      state.personalAccessTokens.push(info)
+      return sendJson(res, 201, {
+        ...info,
+        token: `mock-personal-access-token-${Date.now()}`,
+        token_type: "Bearer",
+      })
+    }
+
+    const patMatch = path.match(new RegExp(`^${API_BASE}/personalAccessTokens/([^/]+)$`))
+    if (patMatch && method === "DELETE") {
+      const token = state.personalAccessTokens.find((t) => t.id === decodeURIComponent(patMatch[1]))
+      if (!token) return sendJson(res, 404, { message: "Token not found" })
+      token.revokedAt = new Date().toISOString()
+      res.writeHead(204)
+      return res.end()
+    }
+
+    const jitApproveMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests/approve$`))
+    if (jitApproveMatch && method === "POST") {
+      const name = decodeURIComponent(jitApproveMatch[1])
+      const cluster = state.clusters.find((c) => c.metadata?.name === name)
+      if (!cluster) return sendJson(res, 404, { message: `Cluster ${name} not found` })
+      const body = JSON.parse((await readBody(req)).toString("utf8")) as {
+        jitRequestToken?: string
+        validFor?: string
+        maxRenew?: number
+      }
+      if (!body.jitRequestToken) return sendJson(res, 400, { message: "jitRequestToken is required" })
+      const claims = decodeJwtPayload(body.jitRequestToken)
+      const requestId = String(claims.request_id ?? claims.requestId ?? "mock-request")
+      const namespace = typeof claims.namespace === "string" ? claims.namespace : undefined
+      const clusterRole = String(claims.cluster_role ?? claims.clusterRole ?? "")
+      return sendJson(res, 200, {
+        status: "approved",
+        details: {
+          source: String(claims.azp ?? claims.source ?? ""),
+          tenant_id: String(claims.tenant_id ?? ""),
+          cluster_id: String(claims.cluster_id ?? name),
+          service_account: String(claims.service_account ?? claims.serviceAccount ?? ""),
+          role: String(claims.role ?? ""),
+          namespace: namespace ?? "",
+          cluster_role: clusterRole,
+          valid_for: body.validFor ?? "5m",
+          max_renew: String(body.maxRenew ?? 3),
+        },
+        ...(namespace ? { role_binding_name: `jit-${requestId}-${namespace}` } : {}),
+        ...(!namespace && clusterRole ? { cluster_role_binding_name: `jit-${requestId}` } : {}),
+      })
+    }
+
+    const jitSignMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests$`))
+    if (jitSignMatch && method === "POST") {
+      const name = decodeURIComponent(jitSignMatch[1])
+      const cluster = state.clusters.find((c) => c.metadata?.name === name)
+      if (!cluster) return sendJson(res, 404, { message: `Cluster ${name} not found` })
+      const body = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>
+      const requestId = String(body.requestId ?? `mock-${Date.now()}`)
+      const now = Math.floor(Date.now() / 1000)
+      const payload = {
+        iss: "kubehubjit",
+        jit: true,
+        azp: body.source ?? "",
+        tenant_id: body.tenantId ?? "",
+        cluster_id: name,
+        cluster_name: name,
+        service_account: body.serviceAccount ?? "",
+        role: body.role ?? "",
+        cluster_role: body.clusterRole ?? "",
+        namespace: body.namespace ?? "",
+        request_id: requestId,
+        iat: now,
+        exp: now + 600,
+      }
+      const token = `${b64urlJson({ alg: "none", typ: "JWT" })}.${b64urlJson(payload)}.mock-signature`
+      return sendJson(res, 200, {
+        jit_request_token: token,
+        request_id: requestId,
+        expires_at: new Date((now + 600) * 1000).toISOString(),
+      })
+    }
+
+    const jitStatusMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests/([^/]+)/status$`))
+    if (jitStatusMatch && method === "GET") {
+      return sendJson(res, 200, {
+        approved: false,
+        request_id: decodeURIComponent(jitStatusMatch[2]),
+        cluster_id: decodeURIComponent(jitStatusMatch[1]),
+      })
+    }
+
+    const jitRenewMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests/([^/]+)/renew$`))
+    if (jitRenewMatch && method === "POST") {
+      const body = JSON.parse((await readBody(req)).toString("utf8")) as { jitRequestToken?: string }
+      if (!body.jitRequestToken) return sendJson(res, 400, { message: "jitRequestToken is required" })
+      return sendJson(res, 200, {
+        status: "renewed",
+        request_id: decodeURIComponent(jitRenewMatch[2]),
+        cluster_id: decodeURIComponent(jitRenewMatch[1]),
+        not_after: Math.floor(Date.now() / 1000) + 300,
+        renewed_bindings: [],
+        message: "JIT request renewed",
       })
     }
 
