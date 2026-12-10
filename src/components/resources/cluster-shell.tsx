@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from "react"
+import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle } from "react"
 import { useClusterShell, type ClusterShellPhase, type ShellIsolation } from "@/hooks/use-cluster-shell"
 import { usePodExec } from "@/hooks/use-pod-exec"
 import { Terminal as Xterm } from "@xterm/xterm"
@@ -14,7 +14,19 @@ export interface ClusterShellWorkbenchStatus {
   namespace: string
   podName: string
   connected: boolean
+  error: string | null
 }
+
+export interface ClusterShellHandle {
+  /**
+   * Type into the interactive shell session. Returns false when the terminal
+   * is not connected, so callers (e.g. deeplink approval) can surface that
+   * instead of silently dropping input.
+   */
+  sendInput: (text: string) => boolean
+}
+
+type ShellInputRef = { current: ((text: string) => void) | null }
 
 const PHASE_LABELS: Record<string, string> = {
   idle: "Idle",
@@ -46,14 +58,23 @@ function measurePanel(element: HTMLDivElement, compactHeader: boolean): { cols: 
   }
 }
 
-export function ClusterShell({
-  onStatusChange,
-  compactHeader = false,
-}: {
+export const ClusterShell = forwardRef<ClusterShellHandle, {
   onStatusChange?: (status: ClusterShellWorkbenchStatus) => void
   compactHeader?: boolean
-}) {
+}>(function ClusterShell({
+  onStatusChange,
+  compactHeader = false,
+}, ref) {
   const { phase, error, podName, namespace, isolation, start, retry } = useClusterShell()
+  const sendRef = useRef<((text: string) => void) | null>(null)
+
+  useImperativeHandle(ref, () => ({
+    sendInput: (text: string) => {
+      if (!sendRef.current) return false
+      sendRef.current(text)
+      return true
+    },
+  }), [])
   const startedRef = useRef(false)
   const [sessionKey, setSessionKey] = useState(0)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -61,8 +82,8 @@ export function ClusterShell({
   const [connected, setConnected] = useState(false)
 
   useLayoutEffect(() => {
-    onStatusChange?.({ phase, isolation, namespace, podName, connected })
-  }, [phase, isolation, namespace, podName, connected, onStatusChange])
+    onStatusChange?.({ phase, isolation, namespace, podName, connected, error })
+  }, [phase, isolation, namespace, podName, connected, error, onStatusChange])
 
   useEffect(() => {
     if (!startedRef.current) {
@@ -98,6 +119,7 @@ export function ClusterShell({
             onDisconnected={handleReconnect}
             onConnectionChange={setConnected}
             compactHeader={compactHeader}
+            inputRef={sendRef}
           />
         ) : phase === "ready" ? null : (
           <div className="flex flex-col items-center justify-center gap-4 p-12 h-full">
@@ -131,7 +153,7 @@ export function ClusterShell({
       </div>
     </div>
   )
-}
+})
 
 function ShellTerminal({
   podName,
@@ -140,6 +162,7 @@ function ShellTerminal({
   onDisconnected,
   onConnectionChange,
   compactHeader,
+  inputRef,
 }: {
   podName: string
   namespace: string
@@ -147,6 +170,7 @@ function ShellTerminal({
   onDisconnected: () => void
   onConnectionChange: (connected: boolean) => void
   compactHeader: boolean
+  inputRef: ShellInputRef
 }) {
   // Set the PTY size from inside the shell right at startup. The resize channel
   // cannot be trusted to arrive before bash draws its first prompt, and a PTY
@@ -183,6 +207,19 @@ function ShellTerminal({
       setDisconnected(true)
     }
   }, [connected])
+
+  // Expose programmatic input (deeplink approval) only while connected, so a
+  // send can never be silently dropped into a half-open socket.
+  useEffect(() => {
+    inputRef.current = connected
+      ? (text) => {
+          getSession()?.send(text)
+        }
+      : null
+    return () => {
+      inputRef.current = null
+    }
+  }, [connected, getSession, inputRef])
 
   const doFit = useCallback(() => {
     const term = termRef.current

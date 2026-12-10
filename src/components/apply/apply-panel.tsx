@@ -4,93 +4,18 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useClusterStore } from "@/stores/cluster-store"
 import { useQueryClient } from "@tanstack/react-query"
-import { applyK8sResource, getK8sResource, type ResourceDescriptor } from "@/lib/api/k8s-client"
 import { useState, useRef, useCallback } from "react"
 import { Upload, Link, Loader2, CheckCircle, XCircle, FileText } from "lucide-react"
 import * as yaml from "js-yaml"
 import { YamlEditor } from "@/components/yaml/yaml-editor"
-import { useAPIDiscovery, resolveResourceFromDiscovery } from "@/hooks/use-api-discovery"
+import { useAPIDiscovery } from "@/hooks/use-api-discovery"
+import {
+  applyYamlDocuments,
+  parseYamlDocuments,
+  type ApplyResult,
+} from "@/lib/yaml-apply"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-
-interface ApplyResult {
-  name: string
-  kind: string
-  namespace: string
-  action: "created" | "updated" | "unchanged" | "error"
-  error?: string
-}
-
-function parseYAMLResource(doc: unknown): { apiVersion: string; kind: string; name: string; namespace: string } {
-  const obj = doc as Record<string, unknown>
-  const meta = obj.metadata as Record<string, unknown> | undefined
-  if (!obj.apiVersion || !obj.kind || !meta?.name) {
-    throw new Error("Missing required fields: apiVersion, kind, metadata.name")
-  }
-  return {
-    apiVersion: obj.apiVersion as string,
-    kind: obj.kind as string,
-    name: meta.name as string,
-    namespace: (meta.namespace as string) ?? "",
-  }
-}
-
-function resolveResourceDescriptor(apiVersion: string, kind: string): ResourceDescriptor {
-  const slashIdx = apiVersion.indexOf("/")
-  if (slashIdx === -1) {
-    return { version: apiVersion, resource: `${kind.toLowerCase()}s` }
-  }
-  return {
-    group: apiVersion.slice(0, slashIdx),
-    version: apiVersion.slice(slashIdx + 1),
-    resource: `${kind.toLowerCase()}s`,
-  }
-}
-
-const SERVER_OWNED_METADATA = new Set([
-  "creationTimestamp",
-  "deletionGracePeriodSeconds",
-  "deletionTimestamp",
-  "generation",
-  "managedFields",
-  "resourceVersion",
-  "uid",
-])
-
-function comparableManifest(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(comparableManifest)
-  if (!value || typeof value !== "object") return value
-
-  const source = value as Record<string, unknown>
-  const result: Record<string, unknown> = {}
-  for (const [key, child] of Object.entries(source)) {
-    if (key === "status") continue
-    if (key === "metadata" && child && typeof child === "object") {
-      const metadata: Record<string, unknown> = {}
-      for (const [metadataKey, metadataValue] of Object.entries(child as Record<string, unknown>)) {
-        if (!SERVER_OWNED_METADATA.has(metadataKey)) metadata[metadataKey] = comparableManifest(metadataValue)
-      }
-      result[key] = metadata
-    } else {
-      result[key] = comparableManifest(child)
-    }
-  }
-  return result
-}
-
-/** True when every field supplied by the manifest already matches live state. */
-function manifestMatchesLive(live: unknown, desired: unknown): boolean {
-  if (Array.isArray(desired)) {
-    return Array.isArray(live) && JSON.stringify(live) === JSON.stringify(desired)
-  }
-  if (desired && typeof desired === "object") {
-    if (!live || typeof live !== "object" || Array.isArray(live)) return false
-    return Object.entries(desired as Record<string, unknown>).every(([key, value]) =>
-      manifestMatchesLive((live as Record<string, unknown>)[key], value),
-    )
-  }
-  return live === desired
-}
 
 export function ApplyPanel({ embedded = false }: { embedded?: boolean }) {
   const activeCluster = useClusterStore((s) => s.activeCluster)
@@ -125,52 +50,16 @@ export function ApplyPanel({ embedded = false }: { embedded?: boolean }) {
     setApplying(true)
 
     try {
-      const docs = yaml.loadAll(yamlStr)
-      const res: ApplyResult[] = []
-      const discovery = discoveryQuery.data
-
-      for (const doc of docs) {
-        if (!doc) continue
-        try {
-          const info = parseYAMLResource(doc)
-          const desc = resolveResourceFromDiscovery(info.apiVersion, info.kind, discovery)
-            ?? resolveResourceDescriptor(info.apiVersion, info.kind)
-          const ns = info.namespace || null
-          const name = info.name
-
-          // Probed only to report whether the resource was created or updated;
-          // server-side apply decides that itself.
-          let exists = false
-          let unchanged = false
-          try {
-            const live = await getK8sResource(activeCluster!, ns, desc, name)
-            exists = true
-            unchanged = manifestMatchesLive(
-              comparableManifest(live),
-              comparableManifest(doc),
-            )
-          } catch {
-            exists = false
-          }
-
-          await applyK8sResource(activeCluster!, ns, desc, name, doc)
-          queryClient.invalidateQueries({ queryKey: [desc.resource] })
-          res.push({
-            name: info.name,
-            kind: info.kind,
-            namespace: info.namespace,
-            action: exists ? (unchanged ? "unchanged" : "updated") : "created",
-          })
-        } catch (e) {
-          res.push({
-            name: "",
-            kind: "",
-            namespace: "",
-            action: "error",
-            error: e instanceof Error ? e.message : String(e),
-          })
-        }
-      }
+      if (!activeCluster) throw new Error("No active cluster")
+      const docs = parseYamlDocuments(yamlStr)
+      const res = await applyYamlDocuments({
+        cluster: activeCluster,
+        docs,
+        discovery: discoveryQuery.data,
+        invalidate: (resource) => {
+          void queryClient.invalidateQueries({ queryKey: [resource] })
+        },
+      })
 
       setResults(res)
     } catch (e) {

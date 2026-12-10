@@ -1,5 +1,24 @@
 import { authFetch, asItemList } from "@/lib/api/http"
-import type { Cluster } from "@/stores/cluster-store"
+import type {
+  AuthenticationProfile,
+  AuthorizationProfile,
+  Cluster,
+} from "@/stores/cluster-store"
+
+export type {
+  AuthenticationExpressionRule,
+  AuthenticationProfile,
+  AuthorizationProfile,
+  ClaimMapping,
+  ClaimMappings,
+  ComponentProfile,
+  ExtraClaimMapping,
+  OpenIDIssuer,
+  OpenIDProvider,
+  RBACRoleBinding,
+  RBACRoleRef,
+  RBACSubject,
+} from "@/stores/cluster-store"
 
 // ── Metadata ──────────────────────────────────────────────
 
@@ -56,6 +75,8 @@ export interface ClusterSpecPatch {
   storageProfile?: StorageProfile
   monitoringProfile?: MonitoringProfile
   managedControllerProfile?: ManagedControllerProfile
+  authentication?: AuthenticationProfile
+  authorization?: AuthorizationProfile
 }
 
 export interface CreateClusterRequest {
@@ -237,6 +258,14 @@ export async function registerNode(clusterName: string, name: string, ip: string
   return res.json()
 }
 
+export const createNode = registerNode
+
+export interface ServiceBackend {
+  serviceName?: string
+  namespace?: string
+  port?: number
+}
+
 export async function getNode(clusterName: string, nodeName: string): Promise<Node> {
   const res = await authFetch(`/apis/v202611/clusters/${encodeURIComponent(clusterName)}/nodes/${encodeURIComponent(nodeName)}`)
   return res.json()
@@ -298,6 +327,224 @@ export async function bootstrapNode(clusterName: string, nodeName: string): Prom
   const res = await authFetch(
     `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/nodes/${encodeURIComponent(nodeName)}/bootstrapSecret`,
     { method: "POST" },
+  )
+  return res.json()
+}
+
+// ── Personal Access Tokens ───────────────────────────────
+
+export type PersonalAccessTokenPermission =
+  | "cluster:create"
+  | "cluster:read"
+  | "cluster:update"
+  | "cluster:delete"
+  | "cluster:downloadKubeconfig"
+  | "node:create"
+  | "node:read"
+  | "node:update"
+  | "node:delete"
+  | "node:bootstrap"
+  | "nodeJoinToken:create"
+  | "nodeReconcileToken:create"
+
+export const PERSONAL_ACCESS_TOKEN_PERMISSIONS: readonly PersonalAccessTokenPermission[] = [
+  "cluster:create",
+  "cluster:read",
+  "cluster:update",
+  "cluster:delete",
+  "cluster:downloadKubeconfig",
+  "node:create",
+  "node:read",
+  "node:update",
+  "node:delete",
+  "node:bootstrap",
+  "nodeJoinToken:create",
+  "nodeReconcileToken:create",
+]
+
+export interface PersonalAccessTokenInfo {
+  id: string
+  name: string
+  permissions?: PersonalAccessTokenPermission[]
+  createdAt?: string
+  expiresAt?: string | null
+  revokedAt?: string | null
+}
+
+export interface PersonalAccessTokenCreateRequest {
+  name: string
+  /**
+   * Requested token capabilities. Omit to grant all currently supported PAT
+   * permissions. Explicit values restrict the token to matching routes.
+   */
+  permissions?: PersonalAccessTokenPermission[]
+  /** Optional expiration timestamp. Omit for a token that remains valid until revoked. */
+  expiresAt?: string
+}
+
+export interface PersonalAccessTokenCreateResponse {
+  id: string
+  name: string
+  /** The token secret. Returned only in this response. */
+  token: string
+  token_type?: string
+  permissions?: PersonalAccessTokenPermission[]
+  createdAt?: string
+  expiresAt?: string | null
+}
+
+export async function listPersonalAccessTokens(): Promise<PersonalAccessTokenInfo[]> {
+  const res = await authFetch("/apis/v202611/personalAccessTokens")
+  return asItemList<PersonalAccessTokenInfo>(res)
+}
+
+export async function createPersonalAccessToken(
+  req: PersonalAccessTokenCreateRequest,
+): Promise<PersonalAccessTokenCreateResponse> {
+  const res = await authFetch("/apis/v202611/personalAccessTokens", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  })
+  return res.json()
+}
+
+export async function revokePersonalAccessToken(tokenID: string): Promise<void> {
+  await authFetch(`/apis/v202611/personalAccessTokens/${encodeURIComponent(tokenID)}`, {
+    method: "DELETE",
+  })
+}
+
+// ── JIT Requests ───────────────────────────────────────────
+
+export interface JITRequestSignRequest {
+  /** Requesting client application (`azp` claim), trusted as provided in the payload. */
+  source: string
+  tenantId: string
+  /** ServiceAccount that receives the permission, in "{namespace}/{name}" format. */
+  serviceAccount: string
+  userId: string
+  clusterId?: string
+  role?: string
+  namespace?: string
+  clusterRole?: string
+  requestId?: string
+}
+
+export interface JITRequestSignResponse {
+  jit_request_token: string
+  request_id: string
+  expires_at: string
+}
+
+export async function signJITRequest(
+  clusterName: string,
+  req: JITRequestSignRequest,
+): Promise<JITRequestSignResponse> {
+  const res = await authFetch(`/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  })
+  return res.json()
+}
+
+export interface JITRequestApproveRequest {
+  jitRequestToken: string
+  /** Go duration syntax such as "5m", "10m", "1h". Defaults to 5m server-side when omitted. */
+  validFor?: string
+  /**
+   * How many times the grant may be renewed after the initial window.
+   * Per the swagger schema, omit or 0 for the server default of 3.
+   */
+  maxRenew?: number
+}
+
+export interface JITRequestApproveDetails {
+  source?: string
+  tenant_id?: string
+  cluster_id?: string
+  service_account?: string
+  role?: string
+  namespace?: string
+  cluster_role?: string
+  valid_for?: string
+  max_renew?: string
+}
+
+export interface JITRequestApproveResponse {
+  status: "approved"
+  details?: JITRequestApproveDetails
+  role_binding_name?: string
+  cluster_role_binding_name?: string
+  rbac_annotations?: Record<string, string>
+}
+
+export async function approveJITRequest(
+  clusterName: string,
+  req: JITRequestApproveRequest,
+): Promise<JITRequestApproveResponse> {
+  const res = await authFetch(
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests/approve`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    },
+  )
+  return res.json()
+}
+
+export interface JITRequestStatusResponse {
+  approved: boolean
+  request_id: string
+  cluster_id: string
+  notAfter?: number
+  validFor?: number
+  maxRenew?: number
+  approver?: string
+}
+
+export async function statusJITRequest(
+  clusterName: string,
+  requestId: string,
+): Promise<JITRequestStatusResponse> {
+  const res = await authFetch(
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests/${encodeURIComponent(requestId)}/status`,
+  )
+  return res.json()
+}
+
+export const getJITRequestStatus = statusJITRequest
+
+export interface JITRequestRenewRequest {
+  jitRequestToken: string
+}
+
+export interface JITRequestRenewResponse {
+  status: "renewed"
+  request_id: string
+  cluster_id: string
+  not_after: number
+  renewed_bindings: string[]
+  missing_bindings?: string[]
+  role_binding_name?: string
+  cluster_role_binding_name?: string
+  message: string
+}
+
+export async function renewJITRequest(
+  clusterName: string,
+  requestId: string,
+  req: JITRequestRenewRequest,
+): Promise<JITRequestRenewResponse> {
+  const res = await authFetch(
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests/${encodeURIComponent(requestId)}/renew`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    },
   )
   return res.json()
 }
