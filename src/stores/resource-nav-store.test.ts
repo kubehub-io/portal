@@ -138,4 +138,52 @@ describe("resource nav store", () => {
     expect(store().hidden).toEqual([])
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
   })
+
+  it("starts with every group expanded and toggles groups collapsed", () => {
+    expect(store().collapsedGroups).toEqual([])
+
+    store().toggleCollapsedGroup("workloads")
+    expect(store().collapsedGroups).toEqual(["workloads"])
+
+    store().toggleCollapsedGroup("network")
+    expect(store().collapsedGroups).toEqual(["workloads", "network"])
+
+    store().toggleCollapsedGroup("workloads")
+    expect(store().collapsedGroups).toEqual(["network"])
+  })
+
+  it("persists collapsed groups alongside favorites and hidden tabs", () => {
+    store().toggleCollapsedGroup("network")
+    store().toggleCollapsedGroup("favorites")
+
+    const persisted = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
+    expect(persisted.collapsedGroups).toEqual(["network", "favorites"])
+
+    useResourceNavStore.setState({ collapsedGroups: [], hydrated: false })
+    store().hydrate()
+    expect(store().collapsedGroups).toEqual(["network", "favorites"])
+  })
+
+  it("drops malformed persisted collapsed groups", () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        favorites: [],
+        hidden: [],
+        collapsedGroups: ["storage", "storage", 42],
+      }),
+    )
+    useResourceNavStore.setState({ collapsedGroups: [], hydrated: false })
+    store().hydrate()
+
+    expect(store().collapsedGroups).toEqual(["storage"])
+  })
+
+  it("clears collapsed groups on reset", () => {
+    store().toggleCollapsedGroup("config")
+    store().reset()
+
+    expect(store().collapsedGroups).toEqual([])
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+  })
 })

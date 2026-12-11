@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest"
 import { getGatewayNavItems } from "@/lib/navigation"
 import {
   availableResourceTypeNavIds,
+  getNavGroupIdForItemId,
   getNavItem,
   getNavItemForPlural,
+  groupIconIdForFavorite,
   isNavItemActive,
   NAV_ITEMS,
   resourceTypeFavoriteAvailability,
@@ -118,6 +120,53 @@ describe("getGatewayNavItems", () => {
       "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FGateway",
       "/dashboard/custom-resources?type=gateway.kubehub.io%2Fv1alpha1%2FHubGatewayProfile",
     ])
+  })
+})
+
+describe("group icons", () => {
+  it("resolves a built-in favorite to its sidebar group", () => {
+    expect(getNavGroupIdForItemId("pods")).toBe("workloads")
+    expect(getNavGroupIdForItemId("clusters")).toBe("control-plane")
+    expect(getNavGroupIdForItemId("secrets")).toBe("config")
+    expect(groupIconIdForFavorite({ id: "pods" })).toBe("workloads")
+    expect(groupIconIdForFavorite({ id: "persistentvolumeclaims" })).toBe("storage")
+  })
+
+  it("resolves a resource-type favorite to its system group by API group", () => {
+    expect(groupIconIdForFavorite({
+      id: "crd:source.toolkit.fluxcd.io/v1/GitRepository",
+      group: "source.toolkit.fluxcd.io",
+      version: "v1",
+      kind: "GitRepository",
+    })).toBe("fluxcd")
+    expect(groupIconIdForFavorite({
+      id: "crd:postgresql.cnpg.io/v1/Cluster",
+      group: "postgresql.cnpg.io",
+      version: "v1",
+      kind: "Cluster",
+    })).toBe("cnpg")
+    expect(groupIconIdForFavorite({
+      id: "crd:agents.x-k8s.io/v1beta1/Sandbox",
+      group: "agents.x-k8s.io",
+      version: "v1beta1",
+      kind: "Sandbox",
+    })).toBe("agent-sandbox")
+    expect(groupIconIdForFavorite({
+      id: "crd:cert-manager.io/v1/Certificate",
+      group: "cert-manager.io",
+      version: "v1",
+      kind: "Certificate",
+    })).toBe("cert-manager")
+  })
+
+  it("falls back to the generic group icon for unknown resource types", () => {
+    expect(groupIconIdForFavorite({
+      id: "crd:example.com/v1/Widget",
+      group: "example.com",
+      version: "v1",
+      kind: "Widget",
+    })).toBe("other")
+    expect(groupIconIdForFavorite({ id: "custom-resources" })).toBe("other")
   })
 })
 
