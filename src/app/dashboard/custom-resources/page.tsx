@@ -14,6 +14,8 @@ import {
   HttpRouteRules,
 } from "@/components/resources/http-route-details"
 import { ResourceTypeStar } from "@/components/resources/resource-type-star"
+import { GroupIcon } from "@/components/layout/group-icon"
+import { systemIconIdForApiGroup } from "@/lib/group-icon"
 import { ResourcePageHeader } from "@/components/resources/resource-page-header"
 import {
   ResourceYamlEditDialog,
@@ -161,7 +163,8 @@ function ResourceTypeCombobox({
           ) : (
             groupedTypes.map(([group, resources]) => (
               <div key={group}>
-                <div className="sticky top-0 bg-background px-2 py-1.5 text-xs font-semibold text-muted-foreground border-b">
+                <div className="sticky top-0 flex items-center gap-2 bg-background px-2 py-1.5 text-xs font-semibold text-muted-foreground border-b">
+                  <GroupIcon id={systemIconIdForApiGroup(group)} className="h-3.5 w-3.5" />
                   {group}
                 </div>
                 {resources.map((t) => (

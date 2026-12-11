@@ -16,21 +16,24 @@ import { useClusters } from "@/hooks/use-clusters"
 import { useNavAvailability } from "@/hooks/use-nav-availability"
 import { useAPIDiscovery } from "@/hooks/use-api-discovery"
 import {
-  Boxes,
+  ChevronDown,
+  ChevronRight,
   Loader2,
   PanelLeft,
   Settings2,
   Star,
   EyeOff,
   X,
-  type LucideIcon,
 } from "lucide-react"
+import type { GroupIconId } from "@/lib/group-icon"
+import { GroupIcon } from "@/components/layout/group-icon"
 import {
   CUSTOM_RESOURCES_NAV_ITEM,
   NAV_GROUPS,
   availableResourceTypeNavIds,
   getGatewayNavItems,
   getNavItem,
+  groupIconIdForFavorite,
   isNavItemActive,
   resourceTypeFavoriteAvailability,
 } from "@/lib/navigation"
@@ -47,7 +50,8 @@ interface DisplayItem {
   id: string
   label: string
   href: string
-  icon: LucideIcon
+  /** Group icon shown on the row. Only favorites and Custom Resources carry one. */
+  groupIcon?: GroupIconId
   /** Shown greyed out because the cluster cannot serve the tab right now. */
   unreachable: boolean
   reason?: string
@@ -101,9 +105,11 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
 
   const favorites = useResourceNavStore((s) => s.favorites)
   const hidden = useResourceNavStore((s) => s.hidden)
+  const collapsedGroups = useResourceNavStore((s) => s.collapsedGroups)
   const hydrate = useResourceNavStore((s) => s.hydrate)
   const toggleFavorite = useResourceNavStore((s) => s.toggleFavorite)
   const toggleHidden = useResourceNavStore((s) => s.toggleHidden)
+  const toggleCollapsedGroup = useResourceNavStore((s) => s.toggleCollapsedGroup)
   const removeFavorite = useResourceNavStore((s) => s.removeFavorite)
 
   useEffect(() => {
@@ -136,7 +142,6 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
   const availableIds = useMemo(() => availableResourceTypeNavIds(discovery), [discovery])
 
   const favoriteItems: DisplayItem[] = favorites.map((fav: FavoriteResource) => {
-    const navItem = getNavItem(fav.id)
     const availability = resourceTypeFavoriteAvailability(fav, availableIds, isClusterStopped)
     const coordinates =
       fav.id.startsWith("crd:") && fav.group && fav.version && fav.kind
@@ -151,7 +156,7 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
       id: fav.id,
       label: fav.label,
       href: fav.href,
-      icon: navItem?.icon ?? Boxes,
+      groupIcon: groupIconIdForFavorite(fav),
       unreachable: availability.unreachable,
       reason: availability.reason,
       tooltip,
@@ -166,7 +171,7 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
         id: CUSTOM_RESOURCES_NAV_ITEM.id,
         label: CUSTOM_RESOURCES_NAV_ITEM.label,
         href: CUSTOM_RESOURCES_NAV_ITEM.href,
-        icon: CUSTOM_RESOURCES_NAV_ITEM.icon,
+        groupIcon: "other",
         unreachable: false,
       }
 
@@ -182,7 +187,6 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
         id: item.id,
         label: item.label,
         href: item.href,
-        icon: item.icon,
         unreachable: status?.unreachable ?? false,
         reason: status?.reason,
       })
@@ -193,7 +197,6 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
           id: item.id,
           label: item.label,
           href: item.href,
-          icon: item.icon,
           unreachable: isClusterStopped,
           reason: isClusterStopped ? "Cluster is stopped" : undefined,
           customResource: true,
@@ -213,6 +216,8 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
         <NavGroup
           group={controlPlaneGroup}
           collapsed={collapsed}
+          groupCollapsed={collapsedGroups.includes(controlPlaneGroup.id)}
+          onToggleGroup={() => toggleCollapsedGroup(controlPlaneGroup.id)}
           isActive={isActive}
           onNavigate={onNavigate}
           pinnedIds={pinnedIds}
@@ -222,26 +227,36 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
       )}
 
       {favoriteItems.length > 0 && (
-        <div className="mb-2">
-          {!collapsed && (
-            <div className="flex items-center px-2 py-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Favorites
-              </span>
-            </div>
-          )}
-          {favoriteItems.map((item) => (
-            <NavRow
-              key={item.id}
-              item={item}
-              collapsed={collapsed}
-              active={isActive(item)}
-              onNavigate={onNavigate}
-              onUnpin={() => removeFavorite(item.id)}
-              tooltip={item.tooltip}
+        collapsed ? (
+          <RailGroupButton
+            iconId="favorites"
+            label="Favorites"
+            items={favoriteItems}
+            isActive={isActive}
+            onNavigate={onNavigate}
+          />
+        ) : (
+          <div className="mb-2">
+            <GroupHeader
+              id="favorites"
+              label="Favorites"
+              collapsedGroup={collapsedGroups.includes("favorites")}
+              onToggle={() => toggleCollapsedGroup("favorites")}
             />
-          ))}
-        </div>
+            {!collapsedGroups.includes("favorites") && favoriteItems.map((item) => (
+              <NavRow
+                key={item.id}
+                item={item}
+                collapsed={false}
+                indented
+                active={isActive(item)}
+                onNavigate={onNavigate}
+                onUnpin={() => removeFavorite(item.id)}
+                tooltip={item.tooltip}
+              />
+            ))}
+          </div>
+        )
       )}
 
       {otherGroups.map((group) => (
@@ -249,6 +264,8 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
           key={group.id}
           group={group}
           collapsed={collapsed}
+          groupCollapsed={collapsedGroups.includes(group.id)}
+          onToggleGroup={() => toggleCollapsedGroup(group.id)}
           isActive={isActive}
           onNavigate={onNavigate}
           pinnedIds={pinnedIds}
@@ -418,6 +435,8 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
 interface NavRowProps {
   item: DisplayItem
   collapsed: boolean
+  /** Indent one level deeper so the row's icon sits under the group header label, not beside the group icon. */
+  indented?: boolean
   active: boolean
   onNavigate?: () => void
   onFavorite?: () => void
@@ -426,9 +445,91 @@ interface NavRowProps {
   tooltip?: string
 }
 
+function GroupHeader({
+  id,
+  label,
+  collapsedGroup,
+  onToggle,
+}: {
+  id: string
+  label: string
+  collapsedGroup: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsedGroup}
+      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent/60"
+    >
+      <GroupIcon id={id} />
+      <span className="flex-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        {label}
+      </span>
+      {collapsedGroup ? (
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      ) : (
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      )}
+    </button>
+  )
+}
+
+/**
+ * Collapsed-rail stand-in for a group: its icon, linking to the first
+ * reachable item in the group.
+ */
+function RailGroupButton({
+  iconId,
+  label,
+  items,
+  isActive,
+  onNavigate,
+}: {
+  iconId: string
+  label: string
+  items: DisplayItem[]
+  isActive: (item: DisplayItem) => boolean
+  onNavigate?: () => void
+}) {
+  const target = items.find((item) => !item.unreachable) ?? items[0]
+  if (!target) return null
+  const anyActive = items.some((item) => isActive(item) && !item.unreachable)
+
+  return (
+    <div className="mb-2 flex justify-center">
+      {target.unreachable ? (
+        <span
+          className="flex h-9 w-9 items-center justify-center opacity-50"
+          title={label}
+          aria-label={label}
+        >
+          <GroupIcon id={iconId} />
+        </span>
+      ) : (
+        <Button
+          variant={anyActive ? "secondary" : "ghost"}
+          size="icon"
+          asChild
+          className={cn("h-9 w-9", anyActive && "bg-accent")}
+          title={label}
+          onClick={onNavigate}
+        >
+          <Link href={target.href} aria-label={label}>
+            <GroupIcon id={iconId} />
+          </Link>
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function NavGroup({
   group,
   collapsed,
+  groupCollapsed,
+  onToggleGroup,
   isActive,
   onNavigate,
   pinnedIds,
@@ -437,6 +538,8 @@ function NavGroup({
 }: {
   group: { id: string; label: string; items: DisplayItem[] }
   collapsed: boolean
+  groupCollapsed: boolean
+  onToggleGroup: () => void
   isActive: (item: DisplayItem) => boolean
   onNavigate?: () => void
   pinnedIds: Set<string>
@@ -446,20 +549,31 @@ function NavGroup({
   const items = group.items.filter((item) => !pinnedIds.has(item.id))
   if (items.length === 0) return null
 
+  if (collapsed) {
+    return (
+      <RailGroupButton
+        iconId={group.id}
+        label={group.label}
+        items={items}
+        isActive={isActive}
+        onNavigate={onNavigate}
+      />
+    )
+  }
+
   return (
     <div className="mb-2">
-      {!collapsed && (
-        <div className="px-2 py-1.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {group.label}
-          </span>
-        </div>
-      )}
-      {items.map((item) => (
+      <GroupHeader
+        id={group.id}
+        label={group.label}
+        collapsedGroup={groupCollapsed}
+        onToggle={onToggleGroup}
+      />
+      {!groupCollapsed && items.map((item) => (
         <NavRow
           key={item.id}
           item={item}
-          collapsed={collapsed}
+          collapsed={false}
           active={isActive(item)}
           onNavigate={onNavigate}
           onFavorite={group.id === "control-plane" || item.customResource ? undefined : () => {
@@ -476,6 +590,7 @@ function NavGroup({
 function NavRow({
   item,
   collapsed,
+  indented,
   active,
   onNavigate,
   onFavorite,
@@ -483,7 +598,6 @@ function NavRow({
   onUnpin,
   tooltip,
 }: NavRowProps) {
-  const Icon = item.icon
   const isActive = active && !item.unreachable
   const row = (
     <Button
@@ -492,6 +606,10 @@ function NavRow({
       asChild
       className={cn(
         "w-full justify-start gap-2 px-2 text-sm font-normal",
+        // Text-only rows indent to the group header label; favorite rows
+        // indent one level more so their icon is a child of the group,
+        // not a peer of the header icon.
+        !collapsed && (indented || !item.groupIcon) && "pl-8",
         collapsed && "justify-center px-0",
         isActive && "bg-accent font-medium",
         // Not pointer-events-none: the row must stay hoverable so the
@@ -514,7 +632,7 @@ function NavRow({
       }}
     >
       <Link href={item.href}>
-        <Icon className="h-4 w-4 shrink-0" />
+        {item.groupIcon && <GroupIcon id={item.groupIcon} />}
         {!collapsed && <span className="truncate">{item.label}</span>}
       </Link>
     </Button>

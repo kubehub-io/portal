@@ -1,7 +1,9 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { AlertCircle, Boxes, Loader2, Star } from "lucide-react"
+import { AlertCircle, Loader2, Star } from "lucide-react"
+import { GroupIcon } from "@/components/layout/group-icon"
+import { systemIconIdForApiGroup } from "@/lib/group-icon"
 import {
   Dialog,
   DialogContent,
@@ -19,6 +21,7 @@ import {
   NAV_GROUPS,
   NAV_ITEMS,
   availableResourceTypeNavIds,
+  groupIconIdForFavorite,
   resourceTypeFavoriteAvailability,
   resourceTypeHref,
   resourceTypeNavId,
@@ -144,7 +147,8 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
           {pinnedTypes.length > 0 && (
             <section>
-              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <h3 className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <GroupIcon id="favorites" className="h-3.5 w-3.5" />
                 Pinned resource types
               </h3>
               <div className="space-y-1">
@@ -164,7 +168,8 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
 
           {groups.map((group) => (
             <section key={group.id}>
-              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <h3 className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <GroupIcon id={group.id} className="h-3.5 w-3.5" />
                 {group.label}
               </h3>
               <div className="space-y-1">
@@ -172,7 +177,6 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
                   const status = availability.get(item.id)
                   const isUnavailable = status?.available === false
                   const favoriteTarget = navItemToFavorite(item.id)
-                  const Icon = item.icon
                   return (
                     <div
                       key={item.id}
@@ -183,7 +187,6 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
                         checked={!hidden.includes(item.id)}
                         onCheckedChange={() => toggleHidden(item.id)}
                       />
-                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                       <label
                         htmlFor={`tab-visible-${item.id}`}
                         className="min-w-0 flex-1 cursor-pointer"
@@ -259,7 +262,8 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
               <div className="space-y-3">
                 {catalogGroups.map((group) => (
                   <div key={group.group}>
-                    <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                    <div className="flex items-center gap-2 px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                      <GroupIcon id={systemIconIdForApiGroup(group.group)} className="h-3.5 w-3.5" />
                       {group.group}
                     </div>
                     <div className="space-y-1">
@@ -271,7 +275,6 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
                             key={entry.key}
                             className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-accent/50"
                           >
-                            <Boxes className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <div className="min-w-0 flex-1">
                               <span className="block text-sm">{entry.kind}</span>
                               <span className="block truncate text-xs text-muted-foreground">
@@ -351,6 +354,7 @@ function FavoriteRow({
         unavailableReason && "opacity-60",
       )}
     >
+      <GroupIcon id={groupIconIdForFavorite(favorite)} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{favorite.label}</span>
         {unavailableReason ? (

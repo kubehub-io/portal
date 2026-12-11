@@ -21,12 +21,15 @@ export interface FavoriteResource {
 export interface ResourceNavState {
   favorites: FavoriteResource[]
   hidden: string[]
+  /** Sidebar group ids the user collapsed; absent means expanded. */
+  collapsedGroups: string[]
   hydrated: boolean
   isFavorite: (id: string) => boolean
   toggleFavorite: (favorite: Omit<FavoriteResource, "addedAt">) => void
   removeFavorite: (id: string) => void
   isHidden: (id: string) => boolean
   toggleHidden: (id: string) => void
+  toggleCollapsedGroup: (id: string) => void
   showAll: () => void
   reset: () => void
   hydrate: () => void
@@ -35,6 +38,7 @@ export interface ResourceNavState {
 interface PersistedResourceNav {
   favorites?: FavoriteResource[]
   hidden?: string[]
+  collapsedGroups?: string[]
 }
 
 function load(): PersistedResourceNav {
@@ -92,11 +96,17 @@ function sanitizeHidden(value: unknown): string[] {
   return [...new Set(value.filter((v): v is string => typeof v === "string"))]
 }
 
-function persist(state: Pick<ResourceNavState, "favorites" | "hidden">) {
+function persist(
+  state: Pick<ResourceNavState, "favorites" | "hidden" | "collapsedGroups">,
+) {
   try {
     localStorage.setItem(
       RESOURCE_NAV_KEY,
-      JSON.stringify({ favorites: state.favorites, hidden: state.hidden }),
+      JSON.stringify({
+        favorites: state.favorites,
+        hidden: state.hidden,
+        collapsedGroups: state.collapsedGroups,
+      }),
     )
   } catch { }
 }
@@ -128,6 +138,7 @@ export function resourceTypeToFavorite(entry: {
 export const useResourceNavStore = create<ResourceNavState>((set, get) => ({
   favorites: [],
   hidden: [],
+  collapsedGroups: [],
   hydrated: false,
 
   isFavorite: (id) => get().favorites.some((f) => f.id === id),
@@ -139,13 +150,13 @@ export const useResourceNavStore = create<ResourceNavState>((set, get) => ({
       ? favorites.filter((f) => f.id !== favorite.id)
       : [...favorites, { ...favorite, addedAt: Date.now() }]
     set({ favorites: next })
-    persist({ favorites: next, hidden: get().hidden })
+    persist({ favorites: next, hidden: get().hidden, collapsedGroups: get().collapsedGroups })
   },
 
   removeFavorite: (id) => {
     const next = get().favorites.filter((f) => f.id !== id)
     set({ favorites: next })
-    persist({ favorites: next, hidden: get().hidden })
+    persist({ favorites: next, hidden: get().hidden, collapsedGroups: get().collapsedGroups })
   },
 
   isHidden: (id) => get().hidden.includes(id),
@@ -154,17 +165,30 @@ export const useResourceNavStore = create<ResourceNavState>((set, get) => ({
     const { hidden } = get()
     const next = hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id]
     set({ hidden: next })
-    persist({ favorites: get().favorites, hidden: next })
+    persist({ favorites: get().favorites, hidden: next, collapsedGroups: get().collapsedGroups })
+  },
+
+  toggleCollapsedGroup: (id) => {
+    const { collapsedGroups } = get()
+    const next = collapsedGroups.includes(id)
+      ? collapsedGroups.filter((g) => g !== id)
+      : [...collapsedGroups, id]
+    set({ collapsedGroups: next })
+    persist({
+      favorites: get().favorites,
+      hidden: get().hidden,
+      collapsedGroups: next,
+    })
   },
 
   showAll: () => {
     const hidden: string[] = []
     set({ hidden })
-    persist({ favorites: get().favorites, hidden })
+    persist({ favorites: get().favorites, hidden, collapsedGroups: get().collapsedGroups })
   },
 
   reset: () => {
-    set({ favorites: [], hidden: [] })
+    set({ favorites: [], hidden: [], collapsedGroups: [] })
     try {
       localStorage.removeItem(RESOURCE_NAV_KEY)
     } catch { }
@@ -176,6 +200,7 @@ export const useResourceNavStore = create<ResourceNavState>((set, get) => ({
     set({
       favorites: sanitizeFavorites(stored.favorites),
       hidden: sanitizeHidden(stored.hidden),
+      collapsedGroups: sanitizeHidden(stored.collapsedGroups),
       hydrated: true,
     })
   },
