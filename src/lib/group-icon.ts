@@ -29,7 +29,7 @@ export function systemIconIdForApiGroup(
   group: string | undefined,
 ): SystemIconId | undefined {
   if (!group || group === "core") return undefined
-  if (group === "agents.x-k8s.io") return "agent-sandbox"
+  if (group === "agents.x-k8s.io" || group.endsWith(".agents.x-k8s.io")) return "agent-sandbox"
   if (group === "fluxcd.io" || group.endsWith(".fluxcd.io")) return "fluxcd"
   if (group === "cnpg.io" || group.endsWith(".cnpg.io")) return "cnpg"
   if (group === "cert-manager.io" || group.endsWith(".cert-manager.io")) {
