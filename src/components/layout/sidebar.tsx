@@ -30,6 +30,7 @@ import { GroupIcon } from "@/components/layout/group-icon"
 import {
   CUSTOM_RESOURCES_NAV_ITEM,
   NAV_GROUPS,
+  STANDALONE_NAV_ITEMS,
   availableResourceTypeNavIds,
   getGroupResourceItems,
   getNavItem,
@@ -166,6 +167,21 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
 
   const pinnedIds = new Set(favorites.map((f) => f.id))
 
+  // Tabs rendered beside the group headers instead of inside a group.
+  const standaloneItems: DisplayItem[] = STANDALONE_NAV_ITEMS.flatMap((item) => {
+    if (pinnedIds.has(item.id) || hidden.includes(item.id)) return []
+    const status = availability.get(item.id)
+    if (status?.available === false) return []
+    return [{
+      id: item.id,
+      label: item.label,
+      href: item.href,
+      groupIcon: item.groupIcon,
+      unreachable: status?.unreachable ?? false,
+      reason: status?.reason,
+    }]
+  })
+
   const customResourcesItem: DisplayItem | null = pinnedIds.has(CUSTOM_RESOURCES_NAV_ITEM.id)
     ? null
     : {
@@ -224,6 +240,25 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
           toggleFavorite={toggleFavorite}
           toggleHidden={toggleHidden}
         />
+      )}
+
+      {standaloneItems.length > 0 && (
+        <div className="mb-2">
+          {standaloneItems.map((item) => (
+            <NavRow
+              key={item.id}
+              item={item}
+              collapsed={collapsed}
+              active={isActive(item)}
+              onNavigate={onNavigate}
+              onFavorite={() => {
+                const target = navItemToFavorite(item.id)
+                if (target) toggleFavorite(target)
+              }}
+              onHide={() => toggleHidden(item.id)}
+            />
+          ))}
+        </div>
       )}
 
       {favoriteItems.length > 0 && (

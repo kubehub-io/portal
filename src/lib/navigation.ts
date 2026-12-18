@@ -30,6 +30,8 @@ export interface NavItem {
   k8sGroup?: string
   k8sVersion?: string
   k8sKind?: string
+  /** Icon for standalone rows (and their favorites), when they are not in a group. */
+  groupIcon?: GroupIconId
 }
 
 export interface NavGroup {
@@ -69,8 +71,6 @@ export const NAV_GROUPS: NavGroup[] = [
         availableWhenStopped: true,
         k8sPlural: "nodes",
       },
-      { id: "namespaces", label: "Namespaces", href: "/dashboard/namespaces", k8sPlural: "namespaces" },
-      { id: "events", label: "Events", href: "/dashboard/events", k8sPlural: "events" },
     ],
   },
   {
@@ -259,8 +259,30 @@ export function getGroupResourceItems(
   return result
 }
 
+/**
+ * Tabs shown at the top level of the sidebar, next to the group headers
+ * rather than inside a group.
+ */
+export const STANDALONE_NAV_ITEMS: NavItem[] = [
+  {
+    id: "namespaces",
+    label: "Namespaces",
+    href: "/dashboard/namespaces",
+    k8sPlural: "namespaces",
+    groupIcon: "namespaces",
+  },
+  {
+    id: "events",
+    label: "Events",
+    href: "/dashboard/events",
+    k8sPlural: "events",
+    groupIcon: "events",
+  },
+]
+
 export const NAV_ITEMS: NavItem[] = [
   ...NAV_GROUPS.flatMap((group) => group.items),
+  ...STANDALONE_NAV_ITEMS,
   CUSTOM_RESOURCES_NAV_ITEM,
 ]
 
@@ -295,6 +317,7 @@ export function groupIconIdForFavorite(favorite: {
   const navItem = getNavItem(favorite.id)
   const navGroupId = navItem ? getNavGroupIdForItemId(navItem.id) : undefined
   if (navGroupId) return navGroupId as GroupIconId
+  if (navItem?.groupIcon) return navItem.groupIcon
 
   if (favorite.group && favorite.version && favorite.kind) {
     const curated = getNavItemForResourceType({

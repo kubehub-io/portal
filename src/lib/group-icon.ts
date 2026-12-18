@@ -11,6 +11,9 @@ export type SystemIconId = "fluxcd" | "cnpg" | "agent-sandbox" | "cert-manager"
 /** Sidebar group ids that carry an icon, plus system and generic groups. */
 export type GroupIconId =
   | "control-plane"
+  | "cluster"
+  | "namespaces"
+  | "events"
   | "workloads"
   | "network"
   | "gateway"

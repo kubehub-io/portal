@@ -1,9 +1,11 @@
 import Image from "next/image"
 import {
+  Activity,
   Boxes,
   Container,
   FileJson,
   HardDrive,
+  Layers,
   Network,
   Route,
   Server,
@@ -20,6 +22,9 @@ import agentSandboxIcon from "@/assets/system-icons/agent-sandbox.svg"
 
 const LUCIDE_GROUP_ICONS: Record<string, LucideIcon> = {
   "control-plane": Server,
+  cluster: Layers,
+  namespaces: Layers,
+  events: Activity,
   workloads: Container,
   network: Network,
   gateway: Route,

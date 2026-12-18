@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import {
   NAV_GROUPS,
   NAV_ITEMS,
+  STANDALONE_NAV_ITEMS,
   availableResourceTypeNavIds,
   groupIconIdForFavorite,
   resourceTypeFavoriteAvailability,
@@ -64,19 +65,24 @@ export function NavCustomizeDialog({ open, onOpenChange }: NavCustomizeDialogPro
 
   const query = search.trim().toLowerCase()
 
-  const groups = useMemo(
-    () =>
-      NAV_GROUPS.map((group) => ({
+  const groups = useMemo(() => {
+    const matches = (item: { label: string; description?: string }) =>
+      !query ||
+      item.label.toLowerCase().includes(query) ||
+      (item.description ?? "").toLowerCase().includes(query)
+    return [
+      ...NAV_GROUPS.map((group) => ({
         ...group,
-        items: group.items.filter(
-          (item) =>
-            !query ||
-            item.label.toLowerCase().includes(query) ||
-            (item.description ?? "").toLowerCase().includes(query),
-        ),
-      })).filter((group) => group.items.length > 0),
-    [query],
-  )
+        items: group.items.filter(matches),
+      })),
+      // Tabs that live beside the group headers in the sidebar.
+      {
+        id: "cluster",
+        label: "Cluster",
+        items: STANDALONE_NAV_ITEMS.filter(matches),
+      },
+    ].filter((group) => group.items.length > 0)
+  }, [query])
 
   const pinnedTypes = useMemo(
     () =>

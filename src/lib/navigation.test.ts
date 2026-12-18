@@ -194,6 +194,16 @@ describe("getGroupResourceItems", () => {
   })
 })
 
+describe("standalone tabs", () => {
+  it("keeps Namespaces and Events out of the Control Plane group", () => {
+    expect(getNavGroupIdForItemId("namespaces")).toBeUndefined()
+    expect(getNavGroupIdForItemId("events")).toBeUndefined()
+    expect(getNavItem("namespaces")).toBeDefined()
+    expect(getNavItem("events")).toBeDefined()
+    expect(NAV_ITEMS).toEqual(expect.arrayContaining([getNavItem("namespaces"), getNavItem("events")]))
+  })
+})
+
 describe("group icons", () => {
   it("resolves a built-in favorite to its sidebar group", () => {
     expect(getNavGroupIdForItemId("pods")).toBe("workloads")
@@ -201,6 +211,9 @@ describe("group icons", () => {
     expect(getNavGroupIdForItemId("secrets")).toBe("config")
     expect(groupIconIdForFavorite({ id: "pods" })).toBe("workloads")
     expect(groupIconIdForFavorite({ id: "persistentvolumeclaims" })).toBe("storage")
+    // Standalone tabs carry their own icon.
+    expect(groupIconIdForFavorite({ id: "namespaces" })).toBe("namespaces")
+    expect(groupIconIdForFavorite({ id: "events" })).toBe("events")
   })
 
   it("resolves a resource-type favorite to its system group by API group", () => {
