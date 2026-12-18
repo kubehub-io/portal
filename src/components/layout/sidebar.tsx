@@ -31,7 +31,7 @@ import {
   CUSTOM_RESOURCES_NAV_ITEM,
   NAV_GROUPS,
   availableResourceTypeNavIds,
-  getGatewayNavItems,
+  getGroupResourceItems,
   getNavItem,
   groupIconIdForFavorite,
   isNavItemActive,
@@ -118,9 +118,10 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
 
   const availability = useNavAvailability()
   const { data: discovery } = useAPIDiscovery()
-  const gatewayNavItems = useMemo(
-    () => getGatewayNavItems(discovery),
-    [discovery],
+  const enabledControllersKey = (activeCluster?.spec.managedControllerProfile?.enabledControllers ?? []).join(",")
+  const groupResourceItems = useMemo(
+    () => getGroupResourceItems(discovery, enabledControllersKey ? enabledControllersKey.split(",") : []),
+    [discovery, enabledControllersKey],
   )
   const clusterDns = activeCluster?.status.publicDns
   const isClusterStopped = activeCluster?.status?.state?.toLowerCase() === "stopped"
@@ -191,17 +192,16 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
         reason: status?.reason,
       })
     }
-    if (group.id === "network") {
-      for (const item of gatewayNavItems) {
-        items.push({
-          id: item.id,
-          label: item.label,
-          href: item.href,
-          unreachable: isClusterStopped,
-          reason: isClusterStopped ? "Cluster is stopped" : undefined,
-          customResource: true,
-        })
-      }
+    for (const entry of groupResourceItems) {
+      if (entry.groupId !== group.id) continue
+      items.push({
+        id: entry.item.id,
+        label: entry.item.label,
+        href: entry.item.href,
+        unreachable: isClusterStopped,
+        reason: isClusterStopped ? "Cluster is stopped" : undefined,
+        customResource: true,
+      })
     }
     return { ...group, items }
   }).filter((group) => group.items.length > 0)

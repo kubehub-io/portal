@@ -9,20 +9,21 @@ import { JitApproveDialog } from "@/components/jit/jit-approve-dialog"
 function JitApproveContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const token = searchParams.get("requestToken")
+  const clusterName = searchParams.get("clusterName")
+  const requestId = searchParams.get("requestId")
 
-  // Closing the flyout (cancel or done) leaves this page so the signed token
-  // is dropped from the URL and history entry.
+  // Closing the flyout (cancel or done) leaves this page so the request
+  // coordinates are dropped from the URL and history entry.
   const handleClose = () => router.replace("/dashboard")
 
-  if (!token) {
+  if (!clusterName || !requestId) {
     return (
       <div className="space-y-4">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">JIT approval</h2>
+          <h2 className="text-2xl font-bold tracking-tight">Permission approval</h2>
           <p className="text-muted-foreground">
-            This link is missing its JIT request token. Open the link provided by the requesting
-            application.
+            This link is missing its cluster name or request id. Open the link provided by the
+            requesting application.
           </p>
         </div>
         <Button variant="outline" asChild>
@@ -35,10 +36,16 @@ function JitApproveContent() {
   return (
     <>
       <div className="space-y-2">
-        <h2 className="text-2xl font-bold tracking-tight">JIT approval</h2>
+        <h2 className="text-2xl font-bold tracking-tight">Permission approval</h2>
         <p className="text-muted-foreground">Review the permission request to continue.</p>
       </div>
-      <JitApproveDialog key={token} token={token} open onClose={handleClose} />
+      <JitApproveDialog
+        key={`${clusterName}/${requestId}`}
+        clusterName={clusterName}
+        requestId={requestId}
+        open
+        onClose={handleClose}
+      />
     </>
   )
 }

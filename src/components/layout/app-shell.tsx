@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
-    // Preserve deep links (e.g. /dashboard/jitApprove?requestToken=…) across
+    // Preserve deep links (e.g. /dashboard/jitApprove?clusterName=…&requestId=…) across
     // the Keycloak redirect; the auth callback sends the user back here.
     stashReturnUrl()
     redirect("/")

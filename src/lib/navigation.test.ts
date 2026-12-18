@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { getGatewayNavItems } from "@/lib/navigation"
 import {
   availableResourceTypeNavIds,
+  getGroupResourceItems,
   getNavGroupIdForItemId,
   getNavItem,
   getNavItemForPlural,
@@ -100,26 +100,97 @@ function gatewayDiscovery(resources: { name: string; kind: string }[]): APIDisco
   }
 }
 
-describe("getGatewayNavItems", () => {
-  it("only adds Gateway API resource pages when the Gateway CR is discovered", () => {
-    expect(getGatewayNavItems()).toEqual([])
-    expect(getGatewayNavItems(gatewayDiscovery([
-      { name: "httproutes", kind: "HTTPRoute" },
-    ]))).toEqual([])
+function discoveryWith(groups: Record<string, { name: string; kind: string }[]>): APIDiscoveryResult {
+  return {
+    coreVersions: groups[""] ? ["v1"] : [],
+    groups: Object.entries(groups).map(([name, resources]) => {
+      const version = name === "gateway.kubehub.io" ? "v1alpha1" : "v1"
+      const groupVersion = name ? `${name}/${version}` : version
+      return {
+        name,
+        versions: [{ groupVersion, version }],
+        preferredVersion: { groupVersion, version },
+        resources: resources.map((resource) => ({
+          ...resource,
+          singularName: resource.kind.toLowerCase(),
+          namespaced: true,
+          version,
+        })),
+      }
+    }),
+  }
+}
+
+describe("getGroupResourceItems", () => {
+  it("returns nothing before discovery loads", () => {
+    expect(getGroupResourceItems()).toEqual([])
   })
 
-  it("returns discovered Gateway resources, linking HttpRoute to its curated page", () => {
-    const items = getGatewayNavItems(gatewayDiscovery([
+  it("puts Gateway API types in the Gateway group, linking HttpRoute to its curated page", () => {
+    const items = getGroupResourceItems(gatewayDiscovery([
       { name: "gateways", kind: "Gateway" },
       { name: "httproutes", kind: "HTTPRoute" },
     ]))
 
-    expect(items.map(({ label }) => label)).toEqual(["HttpRoute", "Gateway", "HubGatewayProfile"])
-    expect(items.map(({ href }) => href)).toEqual([
-      "/dashboard/httproutes",
+    const gateway = items.filter((entry) => entry.groupId === "gateway")
+    expect(gateway.map(({ item }) => item.label)).toEqual(["Gateway", "HTTPRoute"])
+    expect(gateway.map(({ item }) => item.href)).toEqual([
       "/dashboard/custom-resources?type=gateway.networking.k8s.io%2Fv1%2FGateway",
-      "/dashboard/custom-resources?type=gateway.kubehub.io%2Fv1alpha1%2FHubGatewayProfile",
+      "/dashboard/httproutes",
     ])
+    const network = items.filter((entry) => entry.groupId === "network")
+    expect(network.map(({ item }) => item.label)).toEqual(["HubGatewayProfile"])
+  })
+
+  it("lists FluxCD types whenever served, with no operator toggle", () => {
+    const discovery = discoveryWith({
+      "source.toolkit.fluxcd.io": [{ name: "gitrepositories", kind: "GitRepository" }],
+      "helm.toolkit.fluxcd.io": [{ name: "helmreleases", kind: "HelmRelease" }],
+    })
+    const labels = getGroupResourceItems(discovery).filter((e) => e.groupId === "fluxcd").map((e) => e.item.label)
+    expect(labels).toEqual(["GitRepository", "HelmRelease"])
+  })
+
+  it("shows Sandbox types, including extensions, only when agent-sandbox is enabled", () => {
+    const discovery = discoveryWith({
+      "agents.x-k8s.io": [{ name: "sandboxes", kind: "Sandbox" }],
+      "extensions.agents.x-k8s.io": [{ name: "sandboxclaims", kind: "SandboxClaim" }],
+    })
+    expect(getGroupResourceItems(discovery).filter((e) => e.groupId === "sandbox")).toEqual([])
+    const items = getGroupResourceItems(discovery, ["agent-sandbox"]).filter((e) => e.groupId === "sandbox")
+    expect(items.map((e) => e.item.label)).toEqual(["Sandbox", "SandboxClaim"])
+  })
+
+  it("shows Postgres types only when cnpg is enabled", () => {
+    const discovery = discoveryWith({
+      "postgresql.cnpg.io": [{ name: "clusters", kind: "Cluster" }],
+    })
+    expect(getGroupResourceItems(discovery).filter((e) => e.groupId === "postgres")).toEqual([])
+    const items = getGroupResourceItems(discovery, ["cnpg"]).filter((e) => e.groupId === "postgres")
+    expect(items.map((e) => e.item.label)).toEqual(["Cluster"])
+  })
+
+  it("fills Storage, Network, Security and Configuration with the requested kinds", () => {
+    const discovery = discoveryWith({
+      "": [
+        { name: "endpoints", kind: "Endpoints" },
+        { name: "serviceaccounts", kind: "ServiceAccount" },
+      ],
+      "storage.k8s.io": [{ name: "storageclasses", kind: "StorageClass" }],
+      "rbac.authorization.k8s.io": [
+        { name: "roles", kind: "Role" },
+        { name: "clusterroles", kind: "ClusterRole" },
+        { name: "rolebindings", kind: "RoleBinding" },
+        { name: "clusterrolebindings", kind: "ClusterRoleBinding" },
+      ],
+      "node.k8s.io": [{ name: "runtimeclasses", kind: "RuntimeClass" }],
+      "coordination.k8s.io": [{ name: "leases", kind: "Lease" }],
+    })
+    const byGroup = (id: string) => getGroupResourceItems(discovery).filter((e) => e.groupId === id).map((e) => e.item.label)
+    expect(byGroup("storage")).toEqual(["StorageClass"])
+    expect(byGroup("network")).toEqual(["Endpoints"])
+    expect(byGroup("security")).toEqual(["ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"])
+    expect(byGroup("config")).toEqual(["RuntimeClass", "Lease"])
   })
 })
 

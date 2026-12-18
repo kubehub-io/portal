@@ -11,11 +11,14 @@ export type SystemIconId = "fluxcd" | "cnpg" | "agent-sandbox" | "cert-manager"
 /** Sidebar group ids that carry an icon, plus system and generic groups. */
 export type GroupIconId =
   | "control-plane"
-  | "basic"
   | "workloads"
   | "network"
+  | "gateway"
+  | "security"
   | "storage"
   | "config"
+  | "sandbox"
+  | "postgres"
   | "favorites"
   | SystemIconId
   | "other"
@@ -35,5 +38,20 @@ export function systemIconIdForApiGroup(
   if (group === "cert-manager.io" || group.endsWith(".cert-manager.io")) {
     return "cert-manager"
   }
+  return undefined
+}
+
+/**
+ * Sidebar group icon for a discovered API group: the system mark when one
+ * exists, else the group that the resource type is listed under.
+ */
+export function groupIconIdForApiGroup(group: string | undefined): GroupIconId | undefined {
+  const system = systemIconIdForApiGroup(group)
+  if (system) return system
+  if (!group || group === "core") return undefined
+  if (group === "gateway.networking.k8s.io" || group === "gateway.kubehub.io") return "gateway"
+  if (group === "rbac.authorization.k8s.io") return "security"
+  if (group === "storage.k8s.io") return "storage"
+  if (group === "node.k8s.io" || group === "coordination.k8s.io") return "config"
   return undefined
 }

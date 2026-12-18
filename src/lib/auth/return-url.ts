@@ -1,12 +1,12 @@
 /**
  * Post-login return URL.
  *
- * Deep links such as `/dashboard/jitApprove?requestToken=…` must survive the
- * Keycloak round trip: the unauthenticated shell stashes the current
- * path+query in `sessionStorage`, and the auth callback redirects back to it
- * after the token exchange instead of always landing on `/dashboard`.
- * `sessionStorage` survives the redirect in the same tab and is discarded
- * when the tab closes, which suits short-lived values like a JIT token.
+ * Deep links such as `/dashboard/jitApprove?clusterName=…&requestId=…` must
+ * survive the Keycloak round trip: the unauthenticated shell stashes the
+ * current path+query in `sessionStorage`, and the auth callback redirects
+ * back to it after the token exchange instead of always landing on
+ * `/dashboard`. `sessionStorage` survives the redirect in the same tab and is
+ * discarded when the tab closes, which suits short-lived approval links.
  */
 
 export const RETURN_URL_STORAGE_KEY = "kubehub:returnUrl"

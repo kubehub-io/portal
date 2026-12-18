@@ -43,11 +43,18 @@ function shutdownTime(): string {
   return new Date(Date.now() + SANDBOX_LEASE_SECONDS * 1000).toISOString()
 }
 
+/** Claims from the access token, with id-token profile claims taking precedence. */
+function tokenClaims(): Record<string, unknown> | null {
+  const { accessToken, idToken } = useAuthStore.getState()
+  const access = accessToken ? decodeToken(accessToken) : null
+  const id = idToken ? decodeToken(idToken) : null
+  if (!access && !id) return null
+  return { ...access, ...id }
+}
+
 /** Derive a DNS-safe suffix from the authenticated user's `sub` claim. */
 function subjectSuffix(): string {
-  const { accessToken, idToken } = useAuthStore.getState()
-  const claims = (accessToken ? decodeToken(accessToken) : null) ?? (idToken ? decodeToken(idToken) : null)
-  const sub = claims?.sub
+  const sub = tokenClaims()?.sub
   const value = typeof sub === "string" ? sub : ""
   const suffix = value
     .toLowerCase()
@@ -56,6 +63,32 @@ function subjectSuffix(): string {
     .replace(/-+/g, "-")
     .slice(0, 200)
   return suffix || "unknown"
+}
+
+/**
+ * The user's home directory in the shell: `/home/<first name>`, extracted
+ * from token claims (given_name, then name, email, preferred_username, sub).
+ * Falls back to "user" when no claim yields a usable name.
+ */
+function userHomeDir(): string {
+  const claims = tokenClaims()
+  const asString = (value: unknown) => (typeof value === "string" ? value.trim() : "")
+  const firstWord = (value: string) => value.split(/\s+/)[0] ?? ""
+  const firstSegment = (value: string) => value.split(/[._-]+/)[0] ?? ""
+  const candidate =
+    firstWord(asString(claims?.given_name)) ||
+    firstWord(asString(claims?.name)) ||
+    firstSegment(asString(claims?.email).split("@")[0] ?? "") ||
+    firstSegment(asString(claims?.preferred_username).split("@")[0] ?? "") ||
+    asString(claims?.sub)
+  const name = candidate
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+  return `/home/${name || "user"}`
 }
 
 /**
@@ -200,10 +233,10 @@ function parseShellConfig(raw: string | undefined, defaultImage: string, configM
     throw invalid("security.isolation must be \"gvisor\" or \"usernamespace\"")
   }
   const isolationText = typeof security.isolation === "string" ? security.isolation.trim().toLowerCase() : ""
-  if (isolationText && !["gvisor", "usernamespace", "userns"].includes(isolationText)) {
+  if (isolationText && !["gvisor", "usernamespace"].includes(isolationText)) {
     throw invalid(`security.isolation "${security.isolation}" is invalid; expected "gvisor" or "usernamespace"`)
   }
-  const isolation: ShellIsolation = isolationText === "usernamespace" || isolationText === "userns"
+  const isolation: ShellIsolation = isolationText === "usernamespace"
     ? "usernamespace"
     : "gvisor"
 
@@ -510,8 +543,8 @@ export async function deleteShellSandbox(): Promise<void> {
 }
 
 /** Pod-template settings go into an annotation so config edits recreate the Sandbox. */
-function configFingerprint(options: ShellOptions): string {
-  const input = JSON.stringify([options.storageEnabled, options.isolation, options.image])
+function configFingerprint(options: ShellOptions, homeDir: string): string {
+  const input = JSON.stringify([options.storageEnabled, options.isolation, options.image, homeDir])
   let hash = 0
   for (let i = 0; i < input.length; i += 1) {
     hash = (hash * 31 + input.charCodeAt(i)) | 0
@@ -550,7 +583,7 @@ function tokenForSubprotocol(token: string): string {
   return btoa(token).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_")
 }
 
-/** Writes the user's kubeconfig-in-cluster files without blocking shell startup. */
+/** Creates ~/bin and writes the user's kubeconfig-in-cluster files without blocking shell startup. */
 async function injectShellCredentials(
   base: string,
   dns: string,
@@ -561,7 +594,7 @@ async function injectShellCredentials(
 ): Promise<void> {
   const dir = "/var/run/secrets/kubernetes.io/serviceaccount"
   const command =
-    `mkdir -p ${dir} && ` +
+    `mkdir -p ${userHomeDir()}/bin ${dir} && ` +
     `if [ -f /tmp/sa-ca/ca.crt ]; then cp /tmp/sa-ca/ca.crt ${dir}/ca.crt; fi && ` +
     `printf '%s' '${token}' > ${dir}/token && ` +
     `printf '%s' '${kubectlNamespace}' > ${dir}/namespace && ` +
@@ -718,7 +751,8 @@ async function createSandbox(
   isAborted: () => boolean,
 ): Promise<SandboxHandle> {
   const sandboxUrl = `${base}/apis/${SANDBOX_API}/namespaces/${SANDBOX_NAMESPACE}/${SANDBOX_RESOURCE}/${name}`
-  const fingerprint = configFingerprint(options)
+  const homeDir = userHomeDir()
+  const fingerprint = configFingerprint(options, homeDir)
   const lifecycle = { shutdownTime: shutdownTime(), shutdownPolicy: "Delete" }
 
   // Re-open the same per-user Sandbox when the dock is remounted.
@@ -771,7 +805,8 @@ async function createSandbox(
       image: options.image,
       imagePullPolicy: "IfNotPresent",
       env: [
-        { name: "HOME", value: "/workspace" },
+        { name: "HOME", value: homeDir },
+        { name: "PATH", value: `${homeDir}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` },
         { name: "PS1", value: "sandbox:\\w\\$ " },
       ],
       ports: [{ containerPort: 8080, protocol: "TCP" }, { containerPort: 9090, protocol: "TCP" }],
@@ -779,7 +814,7 @@ async function createSandbox(
       resources: { requests: { cpu: "250m", "ephemeral-storage": "1Gi", memory: "512Mi" } },
       securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, runAsGroup: 0, runAsNonRoot: false, runAsUser: 0 },
       volumeMounts: [
-        { name: WORKSPACE_VOLUME, mountPath: "/workspace" },
+        { name: WORKSPACE_VOLUME, mountPath: homeDir },
         { name: "satoken", mountPath: "/var/run/secrets/kubernetes.io/serviceaccount" },
         { name: "ca-crt", mountPath: "/tmp/sa-ca", readOnly: true },
       ],
@@ -885,7 +920,7 @@ export function useClusterShell() {
       setState((s) => ({
         ...s,
         phase: "disabled",
-        error: "Enable the Agent Sandbox managed controller in Cluster Settings to use the shell.",
+        error: "Enable the Agent Sandbox managed operator in Cluster Settings to use the shell.",
       }))
       return
     }

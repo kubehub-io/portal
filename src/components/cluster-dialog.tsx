@@ -289,7 +289,7 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
               </Label>
             </div>
             <p className="text-xs text-muted-foreground">
-              Cluster settings controller is always enabled.
+              Cluster settings operator is always enabled.
             </p>
           </TabsContent>
         </Tabs>
