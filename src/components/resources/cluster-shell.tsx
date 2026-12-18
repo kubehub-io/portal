@@ -127,7 +127,7 @@ export const ClusterShell = forwardRef<ClusterShellHandle, {
             <>
               <div className="text-center font-medium">Agent Sandbox is not enabled</div>
               <div className="max-w-md text-center text-sm text-muted-foreground">
-                Enable the <strong>agent-sandbox</strong> managed controller in Cluster Settings before using the shell.
+                Enable the <strong>agent-sandbox</strong> managed operator in Cluster Settings before using the shell.
               </div>
               <Button variant="outline" size="sm" asChild>
                 <a href="/dashboard/clusters">Open Cluster Settings</a>

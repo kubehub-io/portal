@@ -415,9 +415,9 @@ export async function revokePersonalAccessToken(tokenID: string): Promise<void> 
   })
 }
 
-// ── JIT Requests ───────────────────────────────────────────
+// ── Elevated Permissions ──────────────────────────────────
 
-export interface JITRequestSignRequest {
+export interface ElevatedPermissionCreateRequest {
   /** Requesting client application (`azp` claim), trusted as provided in the payload. */
   source: string
   tenantId: string
@@ -431,26 +431,29 @@ export interface JITRequestSignRequest {
   requestId?: string
 }
 
-export interface JITRequestSignResponse {
-  jit_request_token: string
-  request_id: string
+export interface ElevatedPermissionCreateResponse {
+  id: string
+  cluster_id: string
+  status: "pending"
   expires_at: string
 }
 
-export async function signJITRequest(
+export async function createElevatedPermission(
   clusterName: string,
-  req: JITRequestSignRequest,
-): Promise<JITRequestSignResponse> {
-  const res = await authFetch(`/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-  })
+  req: ElevatedPermissionCreateRequest,
+): Promise<ElevatedPermissionCreateResponse> {
+  const res = await authFetch(
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/elevatedPermission`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    },
+  )
   return res.json()
 }
 
-export interface JITRequestApproveRequest {
-  jitRequestToken: string
+export interface ElevatedPermissionApproveRequest {
   /** Go duration syntax such as "5m", "10m", "1h". Defaults to 5m server-side when omitted. */
   validFor?: string
   /**
@@ -460,7 +463,8 @@ export interface JITRequestApproveRequest {
   maxRenew?: number
 }
 
-export interface JITRequestApproveDetails {
+/** Grant details reconstructed server-side from the verified stored request. */
+export interface ElevatedPermissionApproveDetails {
   source?: string
   tenant_id?: string
   cluster_id?: string
@@ -472,20 +476,21 @@ export interface JITRequestApproveDetails {
   max_renew?: string
 }
 
-export interface JITRequestApproveResponse {
+export interface ElevatedPermissionApproveResponse {
+  id: string
   status: "approved"
-  details?: JITRequestApproveDetails
+  details?: ElevatedPermissionApproveDetails
   role_binding_name?: string
   cluster_role_binding_name?: string
-  rbac_annotations?: Record<string, string>
 }
 
-export async function approveJITRequest(
+export async function approveElevatedPermission(
   clusterName: string,
-  req: JITRequestApproveRequest,
-): Promise<JITRequestApproveResponse> {
+  requestId: string,
+  req: ElevatedPermissionApproveRequest = {},
+): Promise<ElevatedPermissionApproveResponse> {
   const res = await authFetch(
-    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests/approve`,
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/elevatedPermission/${encodeURIComponent(requestId)}/approve`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -495,35 +500,66 @@ export async function approveJITRequest(
   return res.json()
 }
 
-export interface JITRequestStatusResponse {
-  approved: boolean
-  request_id: string
-  cluster_id: string
-  notAfter?: number
-  validFor?: number
-  maxRenew?: number
-  approver?: string
+/** Who is requesting the elevated permission. */
+export interface ElevatedPermissionRequester {
+  source: string
+  tenant_id?: string
+  user_id?: string
+  /** "{namespace}/{serviceAccountName}" */
+  service_account: string
+  service_account_name: string
+  service_account_namespace: string
 }
 
-export async function statusJITRequest(
+/** What permission is being requested. */
+export interface ElevatedPermissionGrant {
+  role?: string
+  cluster_role?: string
+  namespace?: string
+  binding_kind?: "RoleBinding" | "ClusterRoleBinding" | "RoleBinding+ClusterRoleBinding"
+  role_binding_name?: string
+  cluster_role_binding_name?: string
+}
+
+export interface ElevatedPermissionBinding {
+  kind: string
+  name: string
+  namespace?: string
+}
+
+export interface ElevatedPermissionStatusResponse {
+  id: string
+  cluster_id: string
+  cluster_name: string
+  state: "pending" | "approved" | "expired"
+  approved: boolean
+  /** True when the bindings could not be read, so state came from the request expiry alone. */
+  approval_unknown?: boolean
+  request: ElevatedPermissionRequester
+  permission: ElevatedPermissionGrant
+  requested_at?: string
+  expires_at?: string
+  approved_at?: number
+  not_after?: number
+  valid_for?: number
+  max_renew?: number
+  max_valid_until?: number
+  approver?: string
+  bindings?: ElevatedPermissionBinding[]
+}
+
+export async function statusElevatedPermission(
   clusterName: string,
   requestId: string,
-): Promise<JITRequestStatusResponse> {
+): Promise<ElevatedPermissionStatusResponse> {
   const res = await authFetch(
-    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests/${encodeURIComponent(requestId)}/status`,
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/elevatedPermission/${encodeURIComponent(requestId)}/status`,
   )
   return res.json()
 }
 
-export const getJITRequestStatus = statusJITRequest
-
-export interface JITRequestRenewRequest {
-  jitRequestToken: string
-}
-
-export interface JITRequestRenewResponse {
-  status: "renewed"
-  request_id: string
+export interface ElevatedPermissionRenewResponse {
+  id: string
   cluster_id: string
   not_after: number
   renewed_bindings: string[]
@@ -533,18 +569,13 @@ export interface JITRequestRenewResponse {
   message: string
 }
 
-export async function renewJITRequest(
+export async function renewElevatedPermission(
   clusterName: string,
   requestId: string,
-  req: JITRequestRenewRequest,
-): Promise<JITRequestRenewResponse> {
+): Promise<ElevatedPermissionRenewResponse> {
   const res = await authFetch(
-    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/jitRequests/${encodeURIComponent(requestId)}/renew`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-    },
+    `/apis/v202611/clusters/${encodeURIComponent(clusterName)}/elevatedPermission/${encodeURIComponent(requestId)}/renew`,
+    { method: "POST" },
   )
   return res.json()
 }

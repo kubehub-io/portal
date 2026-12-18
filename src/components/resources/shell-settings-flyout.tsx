@@ -199,7 +199,7 @@ export function ShellSettingsFlyout({ onSaved }: { onSaved: () => void }) {
                   Persist workspace
                 </Label>
                 <p className="text-[11px] leading-snug text-muted-foreground">
-                  Keep <code>/workspace</code> across shell restarts using a PVC.
+                  Keep files in your home directory (<code>~</code>) across shell restarts using a PVC.
                 </p>
               </div>
             </div>

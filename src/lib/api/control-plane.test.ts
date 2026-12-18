@@ -10,13 +10,13 @@ vi.mock("@/lib/api/http", () => ({
 
 import { authFetch } from "@/lib/api/http"
 import {
-  approveJITRequest,
+  approveElevatedPermission,
+  createElevatedPermission,
   createPersonalAccessToken,
   listPersonalAccessTokens,
+  renewElevatedPermission,
   revokePersonalAccessToken,
-  renewJITRequest,
-  signJITRequest,
-  statusJITRequest,
+  statusElevatedPermission,
 } from "@/lib/api/control-plane"
 
 const authFetchMock = vi.mocked(authFetch)
@@ -74,34 +74,11 @@ describe("personal access tokens", () => {
   })
 })
 
-describe("JIT requests", () => {
-  it("approves a request on the named cluster", async () => {
-    authFetchMock.mockResolvedValue(jsonResponse({ status: "approved" }))
+describe("elevated permissions", () => {
+  it("creates a request on the named cluster", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ id: "req-1", status: "pending" }))
 
-    await approveJITRequest("demo cluster", {
-      jitRequestToken: "signed-token",
-      validFor: "10m",
-      maxRenew: 2,
-    })
-
-    expect(authFetchMock).toHaveBeenCalledWith(
-      "/apis/v202611/clusters/demo%20cluster/jitRequests/approve",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jitRequestToken: "signed-token",
-          validFor: "10m",
-          maxRenew: 2,
-        }),
-      },
-    )
-  })
-
-  it("signs, reports status and renews", async () => {
-    authFetchMock.mockResolvedValue(jsonResponse({}))
-
-    await signJITRequest("demo", {
+    await createElevatedPermission("demo cluster", {
       source: "agent",
       tenantId: "t1",
       serviceAccount: "default/sa",
@@ -109,19 +86,64 @@ describe("JIT requests", () => {
       role: "reader",
       namespace: "default",
     })
+
+    expect(authFetchMock).toHaveBeenCalledWith(
+      "/apis/v202611/clusters/demo%20cluster/elevatedPermission",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: "agent",
+          tenantId: "t1",
+          serviceAccount: "default/sa",
+          userId: "u1",
+          role: "reader",
+          namespace: "default",
+        }),
+      },
+    )
+  })
+
+  it("approves a request by id with the chosen validFor and maxRenew", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ id: "req 1", status: "approved" }))
+
+    await approveElevatedPermission("demo cluster", "req 1", {
+      validFor: "10m",
+      maxRenew: 2,
+    })
+
+    expect(authFetchMock).toHaveBeenCalledWith(
+      "/apis/v202611/clusters/demo%20cluster/elevatedPermission/req%201/approve",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ validFor: "10m", maxRenew: 2 }),
+      },
+    )
+  })
+
+  it("sends an empty body when approving with defaults", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ status: "approved" }))
+
+    await approveElevatedPermission("demo", "req-1")
+
+    expect(authFetchMock).toHaveBeenCalledWith(
+      "/apis/v202611/clusters/demo/elevatedPermission/req-1/approve",
+      expect.objectContaining({ method: "POST", body: "{}" }),
+    )
+  })
+
+  it("reads status and renews by id", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({}))
+
+    await statusElevatedPermission("demo", "req 1")
     expect(authFetchMock).toHaveBeenLastCalledWith(
-      "/apis/v202611/clusters/demo/jitRequests",
-      expect.objectContaining({ method: "POST" }),
+      "/apis/v202611/clusters/demo/elevatedPermission/req%201/status",
     )
 
-    await statusJITRequest("demo", "req 1")
+    await renewElevatedPermission("demo", "req-1")
     expect(authFetchMock).toHaveBeenLastCalledWith(
-      "/apis/v202611/clusters/demo/jitRequests/req%201/status",
-    )
-
-    await renewJITRequest("demo", "req-1", { jitRequestToken: "tok" })
-    expect(authFetchMock).toHaveBeenLastCalledWith(
-      "/apis/v202611/clusters/demo/jitRequests/req-1/renew",
+      "/apis/v202611/clusters/demo/elevatedPermission/req-1/renew",
       expect.objectContaining({ method: "POST" }),
     )
   })

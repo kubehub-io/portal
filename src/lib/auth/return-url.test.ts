@@ -8,8 +8,8 @@ import {
 
 describe("sanitizeReturnUrl", () => {
   it("keeps same-origin deep links including their query string", () => {
-    expect(sanitizeReturnUrl("/dashboard/jitApprove?requestToken=abc.def.ghi")).toBe(
-      "/dashboard/jitApprove?requestToken=abc.def.ghi",
+    expect(sanitizeReturnUrl("/dashboard/jitApprove?clusterName=mcp2&requestId=abc123")).toBe(
+      "/dashboard/jitApprove?clusterName=mcp2&requestId=abc123",
     )
     expect(sanitizeReturnUrl("/settings/personal-access-tokens")).toBe(
       "/settings/personal-access-tokens",
@@ -42,11 +42,11 @@ describe("stash/consumeReturnUrl", () => {
   })
 
   it("round-trips a stashed deep link exactly once", () => {
-    stashReturnUrl("/dashboard/jitApprove?requestToken=abc")
+    stashReturnUrl("/dashboard/jitApprove?clusterName=mcp2&requestId=abc")
     expect(sessionStorage.getItem(RETURN_URL_STORAGE_KEY)).toBe(
-      "/dashboard/jitApprove?requestToken=abc",
+      "/dashboard/jitApprove?clusterName=mcp2&requestId=abc",
     )
-    expect(consumeReturnUrl()).toBe("/dashboard/jitApprove?requestToken=abc")
+    expect(consumeReturnUrl()).toBe("/dashboard/jitApprove?clusterName=mcp2&requestId=abc")
     expect(consumeReturnUrl()).toBeNull()
   })
 

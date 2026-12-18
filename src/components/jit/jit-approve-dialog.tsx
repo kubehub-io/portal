@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -19,22 +19,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useApproveJITRequest } from "@/hooks/use-jit"
 import {
-  getJitClusterName,
-  getJitRoleRef,
-  isJitTokenExpired,
-  parseJitRequestToken,
-  validateJitMaxRenew,
-  JIT_MAX_RENEW_MAX,
-  JIT_MAX_RENEW_MIN,
-  JIT_VALID_FOR_OPTIONS,
-} from "@/lib/jit"
+  useApproveElevatedPermission,
+  useElevatedPermissionStatus,
+} from "@/hooks/use-elevated-permission"
+import type { ElevatedPermissionStatusResponse } from "@/lib/api/control-plane"
 import { CheckCircle, Loader2 } from "lucide-react"
+import { isStandaloneWindow } from "@/lib/window-mode"
+
+/** Seconds to show the "window will be closed" countdown after approval. */
+const CLOSE_COUNTDOWN_SECONDS = 3
+
+const VALID_FOR_OPTIONS = ["5m", "10m", "15m"] as const
+const MAX_RENEW_MIN = 0
+const MAX_RENEW_MAX = 10
 
 export interface JitApproveDialogProps {
-  /** Raw signed JIT request token (`requestToken` query parameter). */
-  token: string
+  /** Cluster named in the deep link. */
+  clusterName: string
+  /** Elevated permission request id from the deep link. */
+  requestId: string
   open?: boolean
   onClose: () => void
 }
@@ -48,19 +52,90 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function JitApproveDialog({ token, open = true, onClose }: JitApproveDialogProps) {
-  const claims = useMemo(() => parseJitRequestToken(token), [token])
+function formatUnix(seconds?: number): string | undefined {
+  if (!seconds) return undefined
+  return new Date(seconds * 1000).toLocaleString()
+}
+
+function formatSeconds(seconds?: number): string | undefined {
+  if (!seconds) return undefined
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return minutes > 0 ? `${minutes}m${rest ? `${rest}s` : ""}` : `${rest}s`
+}
+
+/** Read-only summary of an already-approved grant from the status response. */
+function ApprovedFromStatus({ info }: { info: ElevatedPermissionStatusResponse }) {
+  const bindings = info.bindings ?? []
+  return (
+    <div className="space-y-3">
+      <p className="flex items-center gap-2 text-sm font-medium">
+        <CheckCircle className="h-5 w-5 text-green-500" />
+        Permission approved
+      </p>
+      {info.approval_unknown && (
+        <p className="text-xs text-muted-foreground">
+          The bindings could not be read, so this state comes from the request expiry alone.
+        </p>
+      )}
+      <dl className="divide-y">
+        {bindings.map((binding) => (
+          <DetailRow
+            key={`${binding.kind}/${binding.name}`}
+            label={binding.kind}
+            value={binding.namespace ? `${binding.name} (${binding.namespace})` : binding.name}
+          />
+        ))}
+        {formatSeconds(info.valid_for) && (
+          <DetailRow label="Valid for" value={formatSeconds(info.valid_for)!} />
+        )}
+        {info.max_renew !== undefined && (
+          <DetailRow label="Max renewals" value={String(info.max_renew)} />
+        )}
+        {formatUnix(info.not_after) && (
+          <DetailRow label="Not after" value={formatUnix(info.not_after)!} />
+        )}
+        {info.approver && <DetailRow label="Approver" value={info.approver} />}
+      </dl>
+    </div>
+  )
+}
+
+export function JitApproveDialog({
+  clusterName,
+  requestId,
+  open = true,
+  onClose,
+}: JitApproveDialogProps) {
+  const status = useElevatedPermissionStatus(clusterName, requestId)
   const [validFor, setValidFor] = useState<string>("5m")
   const [maxRenew, setMaxRenew] = useState("0")
   const [formError, setFormError] = useState<string | null>(null)
-  const approve = useApproveJITRequest()
+  const approve = useApproveElevatedPermission()
 
-  const expired = claims ? isJitTokenExpired(claims) : false
-  const clusterName = claims ? getJitClusterName(claims) : undefined
-  const roleRef = claims ? getJitRoleRef(claims) : null
+  const info = status.data
   const result = approve.data
 
-  const title = claims?.azp ? `Permission request from ${claims.azp}` : "Permission request"
+  // A popup window (an app opening the deep link) can be closed after
+  // approval; a tab the user opened themselves is left alone. Detected once
+  // on mount, before any approval, so the countdown only renders in a
+  // closable window.
+  const [popupWindow] = useState(() => typeof window !== "undefined" && isStandaloneWindow())
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  useEffect(() => {
+    if (!result || !popupWindow) return
+    const timer = setInterval(() => setElapsedSeconds((seconds) => seconds + 1), 1000)
+    return () => clearInterval(timer)
+  }, [result, popupWindow])
+  useEffect(() => {
+    // close() is ignored for windows the script did not open; the fallback
+    // line stays visible in that case instead of a stuck countdown.
+    if (result && popupWindow && elapsedSeconds >= CLOSE_COUNTDOWN_SECONDS) window.close()
+  }, [elapsedSeconds, result, popupWindow])
+
+  const title = info?.request.source
+    ? `Permission request from ${info.request.source}`
+    : "Permission request"
 
   const handleOpenChange = (next: boolean) => {
     if (!next && !approve.isPending) onClose()
@@ -68,35 +143,27 @@ export function JitApproveDialog({ token, open = true, onClose }: JitApproveDial
 
   const handleApprove = () => {
     setFormError(null)
-    if (!claims) {
-      setFormError("This JIT request token is invalid.")
-      return
-    }
-    if (expired) {
-      setFormError("This JIT request token has expired.")
-      return
-    }
-    if (!clusterName) {
-      setFormError("This request does not name a cluster.")
-      return
-    }
-    const renewError = validateJitMaxRenew(maxRenew)
-    if (renewError) {
-      setFormError(renewError)
+    const renew = maxRenew.trim()
+    if (!/^\d+$/.test(renew) || Number(renew) < MAX_RENEW_MIN || Number(renew) > MAX_RENEW_MAX) {
+      setFormError(`Max renew must be a whole number between ${MAX_RENEW_MIN} and ${MAX_RENEW_MAX}`)
       return
     }
     approve.mutate({
       clusterName,
-      req: {
-        jitRequestToken: token,
-        validFor,
-        maxRenew: Number.parseInt(maxRenew, 10),
-      },
+      requestId,
+      req: { validFor, maxRenew: Number(renew) },
     })
   }
 
   const errorMessage =
     formError ?? (approve.error instanceof Error ? approve.error.message : null)
+
+  const roleLabel = info?.permission.role
+    ? "Role"
+    : info?.permission.cluster_role
+      ? "ClusterRole"
+      : "Role / ClusterRole"
+  const roleValue = info?.permission.role ?? info?.permission.cluster_role ?? "—"
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -108,15 +175,21 @@ export function JitApproveDialog({ token, open = true, onClose }: JitApproveDial
           </DialogDescription>
         </DialogHeader>
 
-        {!claims ? (
+        {status.isLoading ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading request...
+          </div>
+        ) : status.error ? (
           <>
             <p className="text-sm text-destructive">
-              This JIT request link is invalid. Ask the requesting application to issue a new
-              permission request.
+              {status.error instanceof Error
+                ? status.error.message
+                : "This permission request could not be loaded."}
             </p>
             <DialogFooter>
               <Button variant="outline" onClick={onClose}>
-                Cancel
+                Close
               </Button>
             </DialogFooter>
           </>
@@ -145,36 +218,52 @@ export function JitApproveDialog({ token, open = true, onClose }: JitApproveDial
             <DialogFooter>
               <Button onClick={onClose}>Done</Button>
             </DialogFooter>
+            {popupWindow && (
+              <p className="text-center text-sm text-muted-foreground" role="status">
+                {elapsedSeconds < CLOSE_COUNTDOWN_SECONDS
+                  ? `jitRequest approved, window will be closed in ${CLOSE_COUNTDOWN_SECONDS - elapsedSeconds}`
+                  : "jitRequest approved, you can close this window now"}
+              </p>
+            )}
+          </>
+        ) : info?.state === "approved" ? (
+          <>
+            <ApprovedFromStatus info={info} />
+            <DialogFooter>
+              <Button onClick={onClose}>Done</Button>
+            </DialogFooter>
           </>
         ) : (
           <>
             <dl className="divide-y rounded-md border px-3">
-              <DetailRow label="Service account" value={claims.serviceAccount ?? "—"} />
-              {roleRef ? (
-                <DetailRow label={roleRef.kind} value={roleRef.name} />
-              ) : (
-                <DetailRow label="Role / ClusterRole" value="—" />
+              <DetailRow label="Service account" value={info?.request.service_account ?? "—"} />
+              <DetailRow label={roleLabel} value={roleValue} />
+              <DetailRow label="Cluster" value={info?.cluster_name ?? clusterName} />
+              <DetailRow
+                label="Namespace"
+                value={info?.permission.namespace || info?.request.service_account_namespace || "—"}
+              />
+              {info?.permission.binding_kind && (
+                <DetailRow label="Binding" value={info.permission.binding_kind} />
               )}
-              <DetailRow label="Cluster" value={clusterName ?? "—"} />
-              <DetailRow label="Namespace" value={claims.namespace ?? "—"} />
             </dl>
 
-            {expired && (
+            {info?.state === "expired" && (
               <p className="rounded-md border border-destructive/50 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-                This request token has expired. Ask the requesting application to issue a new
-                request, then open the new link.
+                This request has expired. Ask the requesting application to issue a new request,
+                then open the new link.
               </p>
             )}
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="jit-valid-for">Valid for</Label>
+                <Label htmlFor="elevated-permission-valid-for">Valid for</Label>
                 <Select value={validFor} onValueChange={setValidFor}>
-                  <SelectTrigger id="jit-valid-for">
+                  <SelectTrigger id="elevated-permission-valid-for">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {JIT_VALID_FOR_OPTIONS.map((option) => (
+                    {VALID_FOR_OPTIONS.map((option) => (
                       <SelectItem key={option} value={option}>
                         {option}
                       </SelectItem>
@@ -183,12 +272,12 @@ export function JitApproveDialog({ token, open = true, onClose }: JitApproveDial
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="jit-max-renew">Max renew</Label>
+                <Label htmlFor="elevated-permission-max-renew">Max renew</Label>
                 <Input
-                  id="jit-max-renew"
+                  id="elevated-permission-max-renew"
                   type="number"
-                  min={JIT_MAX_RENEW_MIN}
-                  max={JIT_MAX_RENEW_MAX}
+                  min={MAX_RENEW_MIN}
+                  max={MAX_RENEW_MAX}
                   step={1}
                   inputMode="numeric"
                   value={maxRenew}
@@ -210,7 +299,10 @@ export function JitApproveDialog({ token, open = true, onClose }: JitApproveDial
               <Button variant="outline" onClick={onClose} disabled={approve.isPending}>
                 Cancel
               </Button>
-              <Button onClick={handleApprove} disabled={approve.isPending || expired}>
+              <Button
+                onClick={handleApprove}
+                disabled={approve.isPending || info?.state === "expired"}
+              >
                 {approve.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 {approve.isPending ? "Approving..." : "Approve"}
               </Button>

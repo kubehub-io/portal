@@ -1,12 +1,15 @@
 import Image from "next/image"
 import {
+  Activity,
   Boxes,
   Container,
   FileJson,
   HardDrive,
   Layers,
   Network,
+  Route,
   Server,
+  Shield,
   Star,
   type LucideIcon,
 } from "lucide-react"
@@ -19,27 +22,35 @@ import agentSandboxIcon from "@/assets/system-icons/agent-sandbox.svg"
 
 const LUCIDE_GROUP_ICONS: Record<string, LucideIcon> = {
   "control-plane": Server,
-  basic: Layers,
+  cluster: Layers,
+  namespaces: Layers,
+  events: Activity,
   workloads: Container,
   network: Network,
+  gateway: Route,
+  security: Shield,
   storage: HardDrive,
   config: FileJson,
   favorites: Star,
   other: Boxes,
 }
 
-const SYSTEM_GROUP_ICONS: Record<SystemIconId, typeof fluxIcon> = {
+const SYSTEM_GROUP_ICONS: Record<string, typeof fluxIcon> = {
   fluxcd: fluxIcon,
   cnpg: cnpgIcon,
   "cert-manager": certManagerIcon,
   "agent-sandbox": agentSandboxIcon,
+  sandbox: agentSandboxIcon,
+  postgres: cnpgIcon,
 }
 
-const SYSTEM_ALT: Record<SystemIconId, string> = {
+const SYSTEM_ALT: Record<string, string> = {
   fluxcd: "Flux",
   cnpg: "CloudNativePG",
   "cert-manager": "cert-manager",
   "agent-sandbox": "Agent Sandbox",
+  sandbox: "Agent Sandbox",
+  postgres: "CloudNativePG",
 }
 
 /**

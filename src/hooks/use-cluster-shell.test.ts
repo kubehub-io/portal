@@ -165,6 +165,14 @@ describe("useClusterShell sandbox lifecycle", () => {
     expect(podSpec).not.toHaveProperty("hostUsers")
     expect((podSpec.volumes as Record<string, unknown>[])[0]).toEqual({ name: "workspace", emptyDir: {} })
     expect(api.postsTo("/persistentvolumeclaims")).toHaveLength(0)
+    const container = (podSpec.containers as Record<string, unknown>[])[0]
+    expect(container.env).toEqual(expect.arrayContaining([
+      { name: "HOME", value: "/home/alice" },
+      { name: "PATH", value: "/home/alice/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
+    ]))
+    expect(container.volumeMounts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "workspace", mountPath: "/home/alice" }),
+    ]))
     unmount()
   })
 
@@ -206,6 +214,29 @@ describe("useClusterShell sandbox lifecycle", () => {
     })
     const container = (podSpec.containers as Record<string, unknown>[])[0]
     expect(container.image).toBe("sandboxd:test")
+    unmount()
+  })
+
+  it("uses the given_name claim as the shell home directory", async () => {
+    const token = `header.${btoa(JSON.stringify({ sub: "alice", given_name: "Alicia", email: "alice@example.com" }))}.signature`
+    useAuthStore.setState({ accessToken: token, isAuthenticated: true })
+    useClusterStore.setState({ activeCluster: cluster as never })
+    const api = mockClusterApi()
+
+    const { result, unmount } = renderHook(() => useClusterShell())
+    await act(async () => { await result.current.start() })
+    await waitFor(() => expect(result.current.phase).toBe("ready"))
+
+    const spec = api.postBody().spec as Record<string, unknown>
+    const podSpec = ((spec.podTemplate as Record<string, unknown>).spec) as Record<string, unknown>
+    const container = (podSpec.containers as Record<string, unknown>[])[0]
+    expect(container.env).toEqual(expect.arrayContaining([
+      { name: "HOME", value: "/home/alicia" },
+      { name: "PATH", value: "/home/alicia/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
+    ]))
+    expect(container.volumeMounts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "workspace", mountPath: "/home/alicia" }),
+    ]))
     unmount()
   })
 
@@ -341,6 +372,19 @@ describe("useClusterShell sandbox lifecycle", () => {
     await act(async () => { await result.current.start() })
     await waitFor(() => expect(result.current.phase).toBe("error"))
     expect(result.current.error).toContain('security.isolation "kata" is invalid')
+    expect(result.current.error).toContain('expected "gvisor" or "usernamespace"')
+    unmount()
+  })
+
+  it("rejects the former userns alias for security.isolation", async () => {
+    useAuthStore.setState({ accessToken: TOKEN, isAuthenticated: true })
+    useClusterStore.setState({ activeCluster: cluster as never })
+    mockClusterApi({ security: { isolation: "userns" } })
+
+    const { result, unmount } = renderHook(() => useClusterShell())
+    await act(async () => { await result.current.start() })
+    await waitFor(() => expect(result.current.phase).toBe("error"))
+    expect(result.current.error).toContain('security.isolation "userns" is invalid')
     expect(result.current.error).toContain('expected "gvisor" or "usernamespace"')
     unmount()
   })

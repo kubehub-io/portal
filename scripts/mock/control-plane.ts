@@ -20,10 +20,30 @@ interface MockPersonalAccessToken {
   revokedAt: string | null
 }
 
+interface MockElevatedPermission {
+  id: string
+  clusterName: string
+  source: string
+  tenantId: string
+  userId: string
+  serviceAccount: string
+  role?: string
+  clusterRole?: string
+  namespace?: string
+  /** Unix seconds. */
+  expiresAt: number
+  approved: boolean
+  validFor?: string
+  maxRenew?: number
+  approvedAt?: number
+  notAfter?: number
+}
+
 interface MockState {
   clusters: MockCluster[]
   nodes: MockK8sObject[]
   personalAccessTokens: MockPersonalAccessToken[]
+  elevatedPermissions: MockElevatedPermission[]
 }
 
 const MOCK_PAT_PERMISSIONS = [
@@ -55,19 +75,71 @@ function createState(): MockState {
         revokedAt: null,
       },
     ],
+    elevatedPermissions: [],
   }
 }
 
-function b64urlJson(value: unknown): string {
-  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url")
+/** Find the request, or synthesize a pending one so any deep link works in dev. */
+function mockElevatedPermission(state: MockState, clusterName: string, id: string): MockElevatedPermission {
+  let request = state.elevatedPermissions.find((r) => r.id === id && r.clusterName === clusterName)
+  if (!request) {
+    request = {
+      id,
+      clusterName,
+      source: "mock-agent",
+      tenantId: "mock-tenant",
+      userId: "mock-user",
+      serviceAccount: "default/mock-sa",
+      role: "mock-reader",
+      namespace: "default",
+      expiresAt: Math.floor(Date.now() / 1000) + 600,
+      approved: false,
+    }
+    state.elevatedPermissions.push(request)
+  }
+  return request
 }
 
-function decodeJwtPayload(token: string): Record<string, unknown> {
-  try {
-    const part = token.split(".")[1]
-    return part ? (JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>) : {}
-  } catch {
-    return {}
+function elevatedPermissionStatus(request: MockElevatedPermission) {
+  const now = Math.floor(Date.now() / 1000)
+  const expired = !request.approved && request.expiresAt <= now
+  const [saNamespace = "", saName = ""] = request.serviceAccount.split("/")
+  return {
+    id: request.id,
+    cluster_id: request.clusterName,
+    cluster_name: request.clusterName,
+    state: request.approved ? "approved" : expired ? "expired" : "pending",
+    approved: request.approved,
+    request: {
+      source: request.source,
+      tenant_id: request.tenantId,
+      user_id: request.userId,
+      service_account: request.serviceAccount,
+      service_account_name: saName,
+      service_account_namespace: saNamespace,
+    },
+    permission: {
+      role: request.role ?? "",
+      cluster_role: request.clusterRole ?? "",
+      namespace: request.namespace ?? "",
+      binding_kind: request.namespace ? "RoleBinding" : "ClusterRoleBinding",
+      ...(request.namespace ? { role_binding_name: `jit-${request.id}-${request.namespace}` } : {}),
+      ...(!request.namespace ? { cluster_role_binding_name: `jit-${request.id}` } : {}),
+    },
+    requested_at: new Date((request.expiresAt - 600) * 1000).toISOString(),
+    expires_at: new Date(request.expiresAt * 1000).toISOString(),
+    ...(request.approved
+      ? {
+          approved_at: request.approvedAt,
+          not_after: request.notAfter,
+          valid_for: 300,
+          max_renew: request.maxRenew ?? 0,
+          approver: "mock-approver",
+          bindings: request.namespace
+            ? [{ kind: "RoleBinding", name: `jit-${request.id}-${request.namespace}`, namespace: request.namespace }]
+            : [{ kind: "ClusterRoleBinding", name: `jit-${request.id}`, namespace: "" }],
+        }
+      : {}),
   }
 }
 
@@ -231,90 +303,89 @@ export function controlPlaneHandler(): Handler {
       return res.end()
     }
 
-    const jitApproveMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests/approve$`))
-    if (jitApproveMatch && method === "POST") {
-      const name = decodeURIComponent(jitApproveMatch[1])
-      const cluster = state.clusters.find((c) => c.metadata?.name === name)
-      if (!cluster) return sendJson(res, 404, { message: `Cluster ${name} not found` })
-      const body = JSON.parse((await readBody(req)).toString("utf8")) as {
-        jitRequestToken?: string
-        validFor?: string
-        maxRenew?: number
-      }
-      if (!body.jitRequestToken) return sendJson(res, 400, { message: "jitRequestToken is required" })
-      const claims = decodeJwtPayload(body.jitRequestToken)
-      const requestId = String(claims.request_id ?? claims.requestId ?? "mock-request")
-      const namespace = typeof claims.namespace === "string" ? claims.namespace : undefined
-      const clusterRole = String(claims.cluster_role ?? claims.clusterRole ?? "")
-      return sendJson(res, 200, {
-        status: "approved",
-        details: {
-          source: String(claims.azp ?? claims.source ?? ""),
-          tenant_id: String(claims.tenant_id ?? ""),
-          cluster_id: String(claims.cluster_id ?? name),
-          service_account: String(claims.service_account ?? claims.serviceAccount ?? ""),
-          role: String(claims.role ?? ""),
-          namespace: namespace ?? "",
-          cluster_role: clusterRole,
-          valid_for: body.validFor ?? "5m",
-          max_renew: String(body.maxRenew ?? 3),
-        },
-        ...(namespace ? { role_binding_name: `jit-${requestId}-${namespace}` } : {}),
-        ...(!namespace && clusterRole ? { cluster_role_binding_name: `jit-${requestId}` } : {}),
-      })
-    }
-
-    const jitSignMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests$`))
-    if (jitSignMatch && method === "POST") {
-      const name = decodeURIComponent(jitSignMatch[1])
+    const elevatedCreateMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/elevatedPermission$`))
+    if (elevatedCreateMatch && method === "POST") {
+      const name = decodeURIComponent(elevatedCreateMatch[1])
       const cluster = state.clusters.find((c) => c.metadata?.name === name)
       if (!cluster) return sendJson(res, 404, { message: `Cluster ${name} not found` })
       const body = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>
-      const requestId = String(body.requestId ?? `mock-${Date.now()}`)
-      const now = Math.floor(Date.now() / 1000)
-      const payload = {
-        iss: "kubehubjit",
-        jit: true,
-        azp: body.source ?? "",
-        tenant_id: body.tenantId ?? "",
-        cluster_id: name,
-        cluster_name: name,
-        service_account: body.serviceAccount ?? "",
-        role: body.role ?? "",
-        cluster_role: body.clusterRole ?? "",
-        namespace: body.namespace ?? "",
-        request_id: requestId,
-        iat: now,
-        exp: now + 600,
-      }
-      const token = `${b64urlJson({ alg: "none", typ: "JWT" })}.${b64urlJson(payload)}.mock-signature`
-      return sendJson(res, 200, {
-        jit_request_token: token,
-        request_id: requestId,
-        expires_at: new Date((now + 600) * 1000).toISOString(),
-      })
-    }
-
-    const jitStatusMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests/([^/]+)/status$`))
-    if (jitStatusMatch && method === "GET") {
-      return sendJson(res, 200, {
+      const id = String(body.requestId ?? `mock-${Date.now()}`)
+      const request: MockElevatedPermission = {
+        id,
+        clusterName: name,
+        source: String(body.source ?? ""),
+        tenantId: String(body.tenantId ?? ""),
+        userId: String(body.userId ?? ""),
+        serviceAccount: String(body.serviceAccount ?? ""),
+        role: typeof body.role === "string" ? body.role : undefined,
+        clusterRole: typeof body.clusterRole === "string" ? body.clusterRole : undefined,
+        namespace: typeof body.namespace === "string" ? body.namespace : undefined,
+        expiresAt: Math.floor(Date.now() / 1000) + 600,
         approved: false,
-        request_id: decodeURIComponent(jitStatusMatch[2]),
-        cluster_id: decodeURIComponent(jitStatusMatch[1]),
+      }
+      state.elevatedPermissions.push(request)
+      return sendJson(res, 201, {
+        id,
+        cluster_id: name,
+        status: "pending",
+        expires_at: new Date(request.expiresAt * 1000).toISOString(),
       })
     }
 
-    const jitRenewMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/jitRequests/([^/]+)/renew$`))
-    if (jitRenewMatch && method === "POST") {
-      const body = JSON.parse((await readBody(req)).toString("utf8")) as { jitRequestToken?: string }
-      if (!body.jitRequestToken) return sendJson(res, 400, { message: "jitRequestToken is required" })
+    const elevatedStatusMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/elevatedPermission/([^/]+)/status$`))
+    if (elevatedStatusMatch && method === "GET") {
+      const name = decodeURIComponent(elevatedStatusMatch[1])
+      const id = decodeURIComponent(elevatedStatusMatch[2])
+      return sendJson(res, 200, elevatedPermissionStatus(mockElevatedPermission(state, name, id)))
+    }
+
+    const elevatedApproveMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/elevatedPermission/([^/]+)/approve$`))
+    if (elevatedApproveMatch && method === "POST") {
+      const name = decodeURIComponent(elevatedApproveMatch[1])
+      const request = mockElevatedPermission(state, name, decodeURIComponent(elevatedApproveMatch[2]))
+      const body = JSON.parse((await readBody(req)).toString("utf8") || "{}") as {
+        validFor?: string
+        maxRenew?: number
+      }
+      request.approved = true
+      request.validFor = body.validFor ?? "5m"
+      request.maxRenew = body.maxRenew ?? 3
+      request.approvedAt = Math.floor(Date.now() / 1000)
+      request.notAfter = request.approvedAt + 300
       return sendJson(res, 200, {
-        status: "renewed",
-        request_id: decodeURIComponent(jitRenewMatch[2]),
-        cluster_id: decodeURIComponent(jitRenewMatch[1]),
-        not_after: Math.floor(Date.now() / 1000) + 300,
-        renewed_bindings: [],
-        message: "JIT request renewed",
+        id: request.id,
+        status: "approved",
+        details: {
+          source: request.source,
+          tenant_id: request.tenantId,
+          cluster_id: name,
+          service_account: request.serviceAccount,
+          role: request.role ?? "",
+          namespace: request.namespace ?? "",
+          cluster_role: request.clusterRole ?? "",
+          valid_for: request.validFor,
+          max_renew: String(request.maxRenew),
+        },
+        ...(request.namespace
+          ? { role_binding_name: `jit-${request.id}-${request.namespace}` }
+          : { cluster_role_binding_name: `jit-${request.id}` }),
+      })
+    }
+
+    const elevatedRenewMatch = path.match(new RegExp(`^${API_BASE}/clusters/([^/]+)/elevatedPermission/([^/]+)/renew$`))
+    if (elevatedRenewMatch && method === "POST") {
+      const request = mockElevatedPermission(
+        state,
+        decodeURIComponent(elevatedRenewMatch[1]),
+        decodeURIComponent(elevatedRenewMatch[2]),
+      )
+      request.notAfter = Math.floor(Date.now() / 1000) + 300
+      return sendJson(res, 200, {
+        id: request.id,
+        cluster_id: request.clusterName,
+        not_after: request.notAfter,
+        renewed_bindings: request.namespace ? [`RoleBinding/jit-${request.id}-${request.namespace}`] : [`ClusterRoleBinding/jit-${request.id}`],
+        message: "Elevated permission renewed",
       })
     }
 

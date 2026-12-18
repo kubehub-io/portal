@@ -30,8 +30,9 @@ import { GroupIcon } from "@/components/layout/group-icon"
 import {
   CUSTOM_RESOURCES_NAV_ITEM,
   NAV_GROUPS,
+  STANDALONE_NAV_ITEMS,
   availableResourceTypeNavIds,
-  getGatewayNavItems,
+  getGroupResourceItems,
   getNavItem,
   groupIconIdForFavorite,
   isNavItemActive,
@@ -118,9 +119,10 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
 
   const availability = useNavAvailability()
   const { data: discovery } = useAPIDiscovery()
-  const gatewayNavItems = useMemo(
-    () => getGatewayNavItems(discovery),
-    [discovery],
+  const enabledControllersKey = (activeCluster?.spec.managedControllerProfile?.enabledControllers ?? []).join(",")
+  const groupResourceItems = useMemo(
+    () => getGroupResourceItems(discovery, enabledControllersKey ? enabledControllersKey.split(",") : []),
+    [discovery, enabledControllersKey],
   )
   const clusterDns = activeCluster?.status.publicDns
   const isClusterStopped = activeCluster?.status?.state?.toLowerCase() === "stopped"
@@ -165,6 +167,21 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
 
   const pinnedIds = new Set(favorites.map((f) => f.id))
 
+  // Tabs rendered beside the group headers instead of inside a group.
+  const standaloneItems: DisplayItem[] = STANDALONE_NAV_ITEMS.flatMap((item) => {
+    if (pinnedIds.has(item.id) || hidden.includes(item.id)) return []
+    const status = availability.get(item.id)
+    if (status?.available === false) return []
+    return [{
+      id: item.id,
+      label: item.label,
+      href: item.href,
+      groupIcon: item.groupIcon,
+      unreachable: status?.unreachable ?? false,
+      reason: status?.reason,
+    }]
+  })
+
   const customResourcesItem: DisplayItem | null = pinnedIds.has(CUSTOM_RESOURCES_NAV_ITEM.id)
     ? null
     : {
@@ -191,17 +208,16 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
         reason: status?.reason,
       })
     }
-    if (group.id === "network") {
-      for (const item of gatewayNavItems) {
-        items.push({
-          id: item.id,
-          label: item.label,
-          href: item.href,
-          unreachable: isClusterStopped,
-          reason: isClusterStopped ? "Cluster is stopped" : undefined,
-          customResource: true,
-        })
-      }
+    for (const entry of groupResourceItems) {
+      if (entry.groupId !== group.id) continue
+      items.push({
+        id: entry.item.id,
+        label: entry.item.label,
+        href: entry.item.href,
+        unreachable: isClusterStopped,
+        reason: isClusterStopped ? "Cluster is stopped" : undefined,
+        customResource: true,
+      })
     }
     return { ...group, items }
   }).filter((group) => group.items.length > 0)
@@ -224,6 +240,25 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
           toggleFavorite={toggleFavorite}
           toggleHidden={toggleHidden}
         />
+      )}
+
+      {standaloneItems.length > 0 && (
+        <div className="mb-2">
+          {standaloneItems.map((item) => (
+            <NavRow
+              key={item.id}
+              item={item}
+              collapsed={collapsed}
+              active={isActive(item)}
+              onNavigate={onNavigate}
+              onFavorite={() => {
+                const target = navItemToFavorite(item.id)
+                if (target) toggleFavorite(target)
+              }}
+              onHide={() => toggleHidden(item.id)}
+            />
+          ))}
+        </div>
       )}
 
       {favoriteItems.length > 0 && (
