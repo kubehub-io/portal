@@ -25,6 +25,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
 
 interface ClusterDialogProps {
   mode: "create" | "edit"
@@ -47,6 +48,7 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
   const [cni, setCni] = useState(mode === "edit" && cluster ? cluster.spec.network?.cni ?? "cilium" : "cilium")
   const [cnpgEnabled, setCnpgEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("cnpg") === true : false)
   const [agentSandboxEnabled, setAgentSandboxEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("agent-sandbox") === true : false)
+  const [agentProfileEnabled, setAgentProfileEnabled] = useState(mode === "edit" && cluster ? cluster.spec.agentProfile?.enabled === true : false)
   const [error, setError] = useState("")
 
   const { data: metadata } = useQuery({
@@ -60,6 +62,8 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
     setError("")
     const enabledControllers = [
       "clustersettings",
+      // FluxCD is always on, matching its always-on sidebar group.
+      "fluxcd",
       ...(cnpgEnabled ? ["cnpg"] : []),
       ...(agentSandboxEnabled ? ["agent-sandbox"] : []),
     ]
@@ -80,6 +84,7 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
             storageProfile: { backend: storageProfile === "none" ? "" : storageProfile },
             monitoringProfile: { enabled: monitoringEnabled },
             managedControllerProfile: { enabledControllers },
+            agentProfile: { enabled: agentProfileEnabled },
           },
         })
         onOpenChange(false)
@@ -92,6 +97,7 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
             storageProfile: { backend: storageProfile === "none" ? "" : storageProfile },
             monitoringProfile: { enabled: monitoringEnabled },
             managedControllerProfile: { enabledControllers },
+            agentProfile: { enabled: agentProfileEnabled },
           },
         }, etag)
         queryClient.invalidateQueries({ queryKey: ["clusters"] })
@@ -112,12 +118,11 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
           <DialogTitle>{mode === "create" ? "Create Cluster" : `Cluster Settings — ${cluster?.metadata.name}`}</DialogTitle>
         </DialogHeader>
         <Tabs defaultValue="general" className="mt-2">
-          <TabsList className="grid w-full grid-cols-5">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="general">General</TabsTrigger>
             <TabsTrigger value="network">Network</TabsTrigger>
             <TabsTrigger value="storage">Storage</TabsTrigger>
-            <TabsTrigger value="monitoring">Monitoring</TabsTrigger>
-            <TabsTrigger value="controllers">Operators</TabsTrigger>
+            <TabsTrigger value="platform">Platform</TabsTrigger>
           </TabsList>
 
           <TabsContent value="general" className="space-y-4 pt-4">
@@ -248,49 +253,93 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
             )}
           </TabsContent>
 
-          <TabsContent value="monitoring" className="space-y-4 pt-4">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="monitoringEnabled"
-                checked={monitoringEnabled}
-                onCheckedChange={(v) => setMonitoringEnabled(v === true)}
-              />
-              <Label htmlFor="monitoringEnabled" className="cursor-pointer text-sm">Enable monitoring</Label>
-            </div>
-          </TabsContent>
+          <TabsContent value="platform" className="space-y-5 pt-4">
+            <section className="space-y-3">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Monitoring
+              </h3>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="monitoringEnabled"
+                  checked={monitoringEnabled}
+                  onCheckedChange={(v) => setMonitoringEnabled(v === true)}
+                />
+                <Label htmlFor="monitoringEnabled" className="cursor-pointer text-sm">Enable monitoring</Label>
+              </div>
+            </section>
 
-          <TabsContent value="controllers" className="space-y-4 pt-4">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="cnpgEnabled"
-                checked={cnpgEnabled}
-                onCheckedChange={(v) => setCnpgEnabled(v === true)}
-              />
-              <Label htmlFor="cnpgEnabled" className="cursor-pointer text-sm">
-                <a href="https://cloudnative-pg.io/" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
-                  CloudNative PG
-                </a>{" "}
-                <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
-                — manages PostgreSQL servers, databases, and roles.
-              </Label>
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="agentSandboxEnabled"
-                checked={agentSandboxEnabled}
-                onCheckedChange={(v) => setAgentSandboxEnabled(v === true)}
-              />
-              <Label htmlFor="agentSandboxEnabled" className="cursor-pointer text-sm">
-                <a href="https://github.com/kubernetes-sigs/agent-sandbox" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
-                  Agent Sandbox
-                </a>{" "}
-                <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
-                — provides sandboxed environments for agents.
-              </Label>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Cluster settings operator is always enabled.
-            </p>
+            <section className="space-y-3">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Managed Operators
+              </h3>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="cnpgEnabled"
+                  checked={cnpgEnabled}
+                  onCheckedChange={(v) => setCnpgEnabled(v === true)}
+                />
+                <Label htmlFor="cnpgEnabled" className="cursor-pointer text-sm">
+                  <a href="https://cloudnative-pg.io/" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                    CloudNative PG
+                  </a>{" "}
+                  <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
+                  — manages PostgreSQL servers, databases, and roles.
+                </Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="agentSandboxEnabled"
+                  checked={agentSandboxEnabled}
+                  onCheckedChange={(v) => {
+                    const enabled = v === true
+                    setAgentSandboxEnabled(enabled)
+                    // Agent profile runs on the sandbox operator; keep them consistent.
+                    if (!enabled) setAgentProfileEnabled(false)
+                  }}
+                />
+                <Label htmlFor="agentSandboxEnabled" className="cursor-pointer text-sm">
+                  <a href="https://github.com/kubernetes-sigs/agent-sandbox" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                    Agent Sandbox
+                  </a>{" "}
+                  <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
+                  — provides sandboxed environments for agents.
+                </Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox id="fluxcdEnabled" checked disabled />
+                <Label htmlFor="fluxcdEnabled" className="cursor-pointer text-sm">
+                  <a href="https://fluxcd.io/" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                    FluxCD
+                  </a>
+                  {" "}— GitOps toolkit. Always enabled.
+                </Label>
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Agent Profile
+              </h3>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="agentProfileEnabled"
+                  checked={agentProfileEnabled}
+                  disabled={!agentSandboxEnabled}
+                  onCheckedChange={(v) => setAgentProfileEnabled(v === true)}
+                />
+                <Label
+                  htmlFor="agentProfileEnabled"
+                  className={cn("cursor-pointer text-sm", !agentSandboxEnabled && "text-muted-foreground")}
+                >
+                  Enabled
+                </Label>
+              </div>
+              {!agentSandboxEnabled && (
+                <p className="text-xs text-muted-foreground">
+                  Requires the Agent Sandbox operator above.
+                </p>
+              )}
+            </section>
           </TabsContent>
         </Tabs>
 

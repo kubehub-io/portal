@@ -96,6 +96,26 @@ describe("JitApproveDialog", () => {
     expect(screen.getByText("cluster-admin")).toBeInTheDocument()
   })
 
+  it("shows the ClusterRole when the API sends role as an empty string", async () => {
+    // The API serializes the unused grant field as "" rather than omitting it.
+    statusMock.mockResolvedValue(
+      statusResponse({
+        permission: {
+          role: "",
+          cluster_role: "admin",
+          namespace: "kube-monitoring",
+          binding_kind: "RoleBinding",
+          role_binding_name: "jit-req-1-kube-monitoring",
+        },
+      }),
+    )
+    renderDialog()
+
+    expect(await screen.findByText("ClusterRole")).toBeInTheDocument()
+    // With the empty-string role taking the ?? branch, this value rendered blank.
+    expect(screen.getByText("admin")).toBeInTheDocument()
+  })
+
   it("approves with the chosen validFor and maxRenew, then reports the binding", async () => {
     approveMock.mockResolvedValue({
       id: "req-1",

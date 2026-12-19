@@ -58,6 +58,11 @@ export interface ManagedControllerProfile {
   enabledControllers?: string[]
 }
 
+export interface AgentProfile {
+  /** Enabling it requires agent-sandbox in managedControllerProfile.enabledControllers. */
+  enabled?: boolean
+}
+
 export interface StorageProfile {
   backend?: string
 }
@@ -75,6 +80,7 @@ export interface ClusterSpecPatch {
   storageProfile?: StorageProfile
   monitoringProfile?: MonitoringProfile
   managedControllerProfile?: ManagedControllerProfile
+  agentProfile?: AgentProfile
   authentication?: AuthenticationProfile
   authorization?: AuthorizationProfile
 }
