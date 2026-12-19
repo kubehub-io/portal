@@ -96,6 +96,7 @@ interface ClusterSpec {
   storageProfile?: { backend?: string }
   monitoringProfile?: { enabled?: boolean }
   managedControllerProfile?: { enabledControllers?: string[] }
+  agentProfile?: { enabled?: boolean }
   authentication?: AuthenticationProfile
   authorization?: AuthorizationProfile
 }

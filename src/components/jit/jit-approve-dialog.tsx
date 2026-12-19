@@ -163,7 +163,9 @@ export function JitApproveDialog({
     : info?.permission.cluster_role
       ? "ClusterRole"
       : "Role / ClusterRole"
-  const roleValue = info?.permission.role ?? info?.permission.cluster_role ?? "—"
+  // The API sends "" for the unused one of role/clusterRole, so fall back on
+  // emptiness, not just nullishness.
+  const roleValue = info?.permission.role || info?.permission.cluster_role || "—"
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
