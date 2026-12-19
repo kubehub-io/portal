@@ -43,6 +43,22 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
+interface PortOption {
+  port: string
+  name: string
+}
+
+/** Ports a Service exposes, as selectable options. */
+function portsOf(service: Record<string, unknown> | undefined): PortOption[] {
+  const ports = asRecord(service?.spec)?.ports
+  if (!Array.isArray(ports)) return []
+  return ports.flatMap((entry) => {
+    const port = asRecord(entry)
+    if (!port || port.port === undefined) return []
+    return [{ port: String(port.port), name: asString(port.name) ?? String(port.port) }]
+  })
+}
+
 export function HubHttpRouteCreateDialog({
   open,
   onOpenChange,
@@ -80,13 +96,7 @@ export function HubHttpRouteCreateDialog({
   const service = svcData?.items?.find(
     (s: Record<string, unknown>) => asRecord(s.metadata)?.name === serviceName
   )
-  const serviceSpec = asRecord(service?.spec)
-  const portOptions = serviceSpec?.ports
-    ? (serviceSpec.ports as Record<string, unknown>[]).map((p) => ({
-        port: String(p.port),
-        name: asString(p.name) ?? String(p.port),
-      }))
-    : []
+  const portOptions = portsOf(service as Record<string, unknown> | undefined)
   const [port, setPort] = useState("")
 
   // ── Name (defaults to service name, overridable) ──
@@ -218,9 +228,15 @@ export function HubHttpRouteCreateDialog({
               value={serviceName}
               onValueChange={(val) => {
                 setServiceName(val)
-                setPort("")
                 setRawName(val)
                 setNameUserEdited(false)
+                // Auto-select the port when the Service exposes only one.
+                const ports = portsOf(
+                  svcData?.items?.find(
+                    (s: Record<string, unknown>) => asRecord(s.metadata)?.name === val
+                  ) as Record<string, unknown> | undefined
+                )
+                setPort(ports.length === 1 ? ports[0].port : "")
               }}
               disabled={!selectedNamespace}
             >
