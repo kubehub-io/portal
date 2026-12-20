@@ -28,57 +28,29 @@ export interface CreateThreadInput {
   cluster_name: string
 }
 
+/** Body of `POST /threads/{threadID}/messages` (swagger `SendMessageRequest`). */
 export interface SendMessageInput {
   content: string
-  /**
-   * Agent service account as `namespace/name`. Omitted to use the server
-   * default (`agent-sandbox/default-chat-agent-sa`).
-   */
-  agentServiceAccount?: string
-}
-
-/** Namespace the Chat API uses when `agentServiceAccount` is omitted. */
-export const DEFAULT_AGENT_NAMESPACE = "agent-sandbox"
-/** Service account the Chat API uses when `agentServiceAccount` is omitted. */
-export const DEFAULT_AGENT_SERVICE_ACCOUNT = "default-chat-agent-sa"
-
-export interface AgentServiceAccount {
-  namespace: string
-  serviceAccount: string
-}
-
-export function defaultAgentServiceAccount(): AgentServiceAccount {
-  return {
-    namespace: DEFAULT_AGENT_NAMESPACE,
-    serviceAccount: DEFAULT_AGENT_SERVICE_ACCOUNT,
-  }
-}
-
-export function isDefaultAgentServiceAccount(account: AgentServiceAccount): boolean {
-  return (
-    account.namespace === DEFAULT_AGENT_NAMESPACE &&
-    account.serviceAccount === DEFAULT_AGENT_SERVICE_ACCOUNT
-  )
-}
-
-/** Wire value for a namespace/service-account selection, or undefined for the server default. */
-export function agentServiceAccountRef(
-  account: AgentServiceAccount,
-): string | undefined {
-  if (isDefaultAgentServiceAccount(account) || !account.serviceAccount) return undefined
-  return `${account.namespace}/${account.serviceAccount}`
 }
 
 export interface StreamMessageOptions {
   signal?: AbortSignal
-  agentServiceAccount?: string
 }
 
 // ── Streaming event payloads ─────────────────────────────
 
+/** Progress event kinds documented by the Agent Chat API (swagger `AgentProgress`). */
+export type AgentProgressType =
+  | "iteration_started"
+  | "tool_started"
+  | "tool_completed"
+  | "tool_failed"
+  | "command_started"
+
 /** Progress events emitted by the agent while it works (e.g. tool calls). */
 export interface AgentProgressEvent {
-  type: string
+  /** Open union: the server may add progress kinds beyond the documented ones. */
+  type: AgentProgressType | (string & {})
   /** Tool being called, on tool lifecycle events. */
   tool?: string
   /** 1-based turn of the agent's ReAct loop. */
@@ -184,9 +156,8 @@ export async function* streamMessage(
   content: string,
   options: StreamMessageOptions = {},
 ): AsyncGenerator<AgentStreamEvent> {
-  const { signal, agentServiceAccount } = options
+  const { signal } = options
   const input: SendMessageInput = { content }
-  if (agentServiceAccount) input.agentServiceAccount = agentServiceAccount
 
   const res = await authFetch(
     `${AGENT_CHAT_API_BASE}/threads/${encodeURIComponent(threadID)}/messages`,

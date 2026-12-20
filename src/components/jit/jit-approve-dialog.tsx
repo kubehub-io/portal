@@ -46,8 +46,9 @@ export interface JitApproveDialogProps {
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-1.5">
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="break-all text-right text-sm font-medium">{value}</dd>
+      <dt className="shrink-0 text-sm text-muted-foreground">{label}</dt>
+      {/* Long values (service account refs, binding names) wrap instead of overflowing. */}
+      <dd className="min-w-0 flex-1 break-words text-right text-sm font-medium">{value}</dd>
     </div>
   )
 }
@@ -238,12 +239,21 @@ export function JitApproveDialog({
         ) : (
           <>
             <dl className="divide-y rounded-md border px-3">
-              <DetailRow label="Service account" value={info?.request.service_account ?? "—"} />
+              <DetailRow
+                label="Service account"
+                value={
+                  info
+                    ? `${info.request.service_account_namespace}/${info.request.service_account_name}`
+                    : "—"
+                }
+              />
               <DetailRow label={roleLabel} value={roleValue} />
               <DetailRow label="Cluster" value={info?.cluster_name ?? clusterName} />
               <DetailRow
                 label="Namespace"
-                value={info?.permission.namespace || info?.request.service_account_namespace || "—"}
+                // Empty means a cluster-scoped grant (ClusterRoleBinding); the
+                // service account's own namespace is not the granted scope.
+                value={info?.permission.namespace || "{cluster-wide}"}
               />
               {info?.permission.binding_kind && (
                 <DetailRow label="Binding" value={info.permission.binding_kind} />

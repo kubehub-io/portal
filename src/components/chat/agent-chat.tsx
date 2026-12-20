@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
 import { cn } from "@/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
 import {
@@ -12,13 +13,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react"
-import {
-  agentServiceAccountRef,
-  defaultAgentServiceAccount,
-  isDefaultAgentServiceAccount,
-  type AgentServiceAccount,
-  type ChatMessage,
-} from "@/lib/api/agent-chat"
+import type { ChatMessage } from "@/lib/api/agent-chat"
 import {
   CHAT_THREADS_KEY,
   chatMessagesKey,
@@ -104,9 +99,6 @@ export function AgentChat({ embedded = false }: { embedded?: boolean }) {
   const [pendingUserBaseline, setPendingUserBaseline] = useState(0)
   const [activeStreamThread, setActiveStreamThread] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
-  const [agentAccount, setAgentAccount] = useState<AgentServiceAccount>(
-    defaultAgentServiceAccount,
-  )
   // The docked panel has less vertical room, so the thread list starts collapsed
   // there and can still be expanded on demand.
   const [conversationListCollapsed, setConversationListCollapsed] = useState(embedded)
@@ -193,20 +185,11 @@ export function AgentChat({ embedded = false }: { embedded?: boolean }) {
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
 
-  const resetAgentAccount = useCallback(() => {
-    setAgentAccount(defaultAgentServiceAccount())
-  }, [])
-
   const handleSend = useCallback(async () => {
     const text = draft.trim()
     if (!text || isStreaming || isCreatingThread) return
 
     setSendError(null)
-
-    if (!isDefaultAgentServiceAccount(agentAccount) && !agentAccount.serviceAccount) {
-      setSendError("Select a service account for the agent before sending.")
-      return
-    }
 
     let threadID = effectiveSelectedID
 
@@ -254,7 +237,7 @@ export function AgentChat({ embedded = false }: { embedded?: boolean }) {
     })
     setActiveStreamThread(threadID)
 
-    const result = await send(threadID, text, agentServiceAccountRef(agentAccount))
+    const result = await send(threadID, text)
     if (!result.ok) {
       setSendError(result.error ?? "The agent run failed")
     }
@@ -277,7 +260,6 @@ export function AgentChat({ embedded = false }: { embedded?: boolean }) {
     effectiveSelectedID,
     createThread,
     activeCluster,
-    agentAccount,
     send,
     queryClient,
     resetStream,
@@ -291,22 +273,41 @@ export function AgentChat({ embedded = false }: { embedded?: boolean }) {
     setPendingUser(null)
     setActiveStreamThread(null)
     setSendError(null)
-    resetAgentAccount()
     resetStream()
-  }, [isStreaming, isCreatingThread, canCreateThread, resetAgentAccount, resetStream])
+  }, [isStreaming, isCreatingThread, canCreateThread, resetStream])
 
   const selectThread = useCallback(
     (threadID: string) => {
-      // The agent account choice is scoped to a thread. Leaving a thread resets
-      // it so returning to it starts from the readonly default again.
-      if (threadID !== effectiveSelectedID) resetAgentAccount()
       setNewChat(false)
       setSelectedID(threadID)
       setDraft("")
       setSendError(null)
     },
-    [effectiveSelectedID, resetAgentAccount],
+    [],
   )
+
+  // The API rejects thread creation and messages with 409 when the cluster's
+  // agent profile is not enabled (swagger: AGENT_PROFILE_DISABLED), so block
+  // the chat UI up front instead of failing on send. Only an explicit false
+  // blocks: an older API that omits the field must not hide a working chat.
+  // With no active cluster the existing empty state still explains how to start.
+  if (activeCluster?.spec.agentProfile?.enabled === false) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Bot className="h-6 w-6" />
+        </div>
+        <h3 className="text-base font-semibold">Agent chat is not available</h3>
+        <p className="max-w-md text-sm text-muted-foreground">
+          The agent profile is not enabled on {activeCluster.metadata.name}. Enable it in
+          Cluster Settings to use the agent.
+        </p>
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/dashboard/clusters">Open Cluster Settings</Link>
+        </Button>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -471,8 +472,6 @@ export function AgentChat({ embedded = false }: { embedded?: boolean }) {
             onChange={setDraft}
             onSubmit={() => void handleSend()}
             isStreaming={isStreaming}
-            agentAccount={agentAccount}
-            onAgentAccountChange={setAgentAccount}
             disabled={
               isCreatingThread || (!effectiveSelectedID && !canCreateThread)
             }

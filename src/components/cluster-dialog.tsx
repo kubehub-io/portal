@@ -49,6 +49,9 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
   const [cnpgEnabled, setCnpgEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("cnpg") === true : false)
   const [agentSandboxEnabled, setAgentSandboxEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("agent-sandbox") === true : false)
   const [agentProfileEnabled, setAgentProfileEnabled] = useState(mode === "edit" && cluster ? cluster.spec.agentProfile?.enabled === true : false)
+  // Only write agentProfile on update when the user changed it; an untouched
+  // checkbox backed by stale data must not overwrite the stored value.
+  const [agentProfileTouched, setAgentProfileTouched] = useState(false)
   const [error, setError] = useState("")
 
   const { data: metadata } = useQuery({
@@ -97,7 +100,9 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
             storageProfile: { backend: storageProfile === "none" ? "" : storageProfile },
             monitoringProfile: { enabled: monitoringEnabled },
             managedControllerProfile: { enabledControllers },
-            agentProfile: { enabled: agentProfileEnabled },
+            agentProfile: agentProfileTouched
+              ? { enabled: agentProfileEnabled }
+              : current.spec.agentProfile,
           },
         }, etag)
         queryClient.invalidateQueries({ queryKey: ["clusters"] })
@@ -294,7 +299,10 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
                     const enabled = v === true
                     setAgentSandboxEnabled(enabled)
                     // Agent profile runs on the sandbox operator; keep them consistent.
-                    if (!enabled) setAgentProfileEnabled(false)
+                    if (!enabled) {
+                      setAgentProfileEnabled(false)
+                      setAgentProfileTouched(true)
+                    }
                   }}
                 />
                 <Label htmlFor="agentSandboxEnabled" className="cursor-pointer text-sm">
@@ -325,7 +333,10 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
                   id="agentProfileEnabled"
                   checked={agentProfileEnabled}
                   disabled={!agentSandboxEnabled}
-                  onCheckedChange={(v) => setAgentProfileEnabled(v === true)}
+                  onCheckedChange={(v) => {
+                    setAgentProfileEnabled(v === true)
+                    setAgentProfileTouched(true)
+                  }}
                 />
                 <Label
                   htmlFor="agentProfileEnabled"

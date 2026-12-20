@@ -95,11 +95,7 @@ export function useChatStream() {
   }, [])
 
   const send = useCallback(
-    async (
-      threadID: string,
-      content: string,
-      agentServiceAccount?: string,
-    ): Promise<SendResult> => {
+    async (threadID: string, content: string): Promise<SendResult> => {
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
@@ -112,7 +108,6 @@ export function useChatStream() {
       try {
         for await (const event of agentChat.streamMessage(threadID, content, {
           signal: controller.signal,
-          agentServiceAccount,
         })) {
           if (event.type === "token") {
             setState((current) => ({ ...current, content: current.content + event.content }))
