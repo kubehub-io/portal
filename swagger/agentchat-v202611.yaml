@@ -71,6 +71,16 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The cluster is stopped or its agent profile is not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: AGENT_PROFILE_DISABLED
+                  message: agent profile is not enabled on this cluster
         '500':
           description: Internal cluster resolution or persistence error
           content:
@@ -151,10 +161,10 @@ paths:
         run made no model call. The same numbers are persisted on the run
         record, which is the system of record for billing and reporting.
 
-        Before the run starts, the Chat API reconciles the agent sandbox
-        resources and mints a token for `agentServiceAccount` using the
-        caller's bearer token. The agent service is called with that service
-        account token, not with the caller's token.
+        The caller's bearer token is forwarded to the agent service, which
+        passes it to public-mcp; every cluster-facing authorization happens
+        there. When the cluster's `spec.agentProfile.enabled` is false or
+        absent the request is rejected with `409 AGENT_PROFILE_DISABLED`.
       operationId: sendMessage
       requestBody:
         required: true
@@ -164,7 +174,6 @@ paths:
               $ref: '#/components/schemas/SendMessageRequest'
             example:
               content: Why is my application pod restarting?
-              agentServiceAccount: agent-sandbox/default-chat-agent-sa
       responses:
         '200':
           description: Server-sent agent response stream
@@ -213,7 +222,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Another agent run is already in progress for this thread
+          description: Another agent run is already in progress for this thread, or the cluster's agent profile is not enabled
           content:
             application/json:
               schema:
@@ -256,14 +265,7 @@ components:
         content:
           type: string
           minLength: 1
-        agentServiceAccount:
-          type: string
-          description: |
-            Service account the agent runs as, in `namespace/name` form. The
-            Chat API reconciles the sandbox runtime and RBAC for it, then
-            exchanges the caller's token for a token of this service account.
-            Defaults to `agent-sandbox/default-chat-agent-sa` when omitted.
-          example: agent-sandbox/default-chat-agent-sa
+
     Thread:
       type: object
       required: [id, created_at, updated_at]
@@ -388,7 +390,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Forbidden:
-      description: The caller cannot provision the sandbox resources or mint the agent service account token
+      description: The caller is not allowed to perform this request
       content:
         application/json:
           schema:

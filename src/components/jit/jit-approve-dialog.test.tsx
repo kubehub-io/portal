@@ -96,6 +96,32 @@ describe("JitApproveDialog", () => {
     expect(screen.getByText("cluster-admin")).toBeInTheDocument()
   })
 
+  it("shows a cluster-wide grant as {cluster-wide}, not the service account namespace", async () => {
+    statusMock.mockResolvedValue(
+      statusResponse({
+        permission: {
+          role: "",
+          cluster_role: "view",
+          namespace: "",
+          binding_kind: "ClusterRoleBinding",
+          cluster_role_binding_name: "jit-req-1",
+        },
+        request: {
+          source: "chatgpt",
+          service_account: "agent-sandbox/agent-sa",
+          service_account_name: "agent-sa",
+          service_account_namespace: "agent-sandbox",
+        },
+      }),
+    )
+    renderDialog()
+
+    expect(await screen.findByText("{cluster-wide}")).toBeInTheDocument()
+    expect(screen.getByText("agent-sandbox/agent-sa")).toBeInTheDocument()
+    // The service account namespace must not leak into the Namespace row.
+    expect(screen.queryByText("agent-sandbox", { selector: "dd" })).not.toBeInTheDocument()
+  })
+
   it("shows the ClusterRole when the API sends role as an empty string", async () => {
     // The API serializes the unused grant field as "" rather than omitting it.
     statusMock.mockResolvedValue(
