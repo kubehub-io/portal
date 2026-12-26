@@ -65,7 +65,7 @@ export const ClusterShell = forwardRef<ClusterShellHandle, {
   onStatusChange,
   compactHeader = false,
 }, ref) {
-  const { phase, error, podName, namespace, isolation, start, retry } = useClusterShell()
+  const { phase, error, podName, namespace, isolation, homeDir, start, retry } = useClusterShell()
   const sendRef = useRef<((text: string) => void) | null>(null)
 
   useImperativeHandle(ref, () => ({
@@ -115,6 +115,7 @@ export const ClusterShell = forwardRef<ClusterShellHandle, {
             key={sessionKey}
             podName={podName}
             namespace={namespace}
+            userName={homeDir?.split("/").filter(Boolean).pop() ?? "user"}
             initialSize={initialSize}
             onDisconnected={handleReconnect}
             onConnectionChange={setConnected}
@@ -158,6 +159,7 @@ export const ClusterShell = forwardRef<ClusterShellHandle, {
 function ShellTerminal({
   podName,
   namespace,
+  userName,
   initialSize,
   onDisconnected,
   onConnectionChange,
@@ -166,6 +168,8 @@ function ShellTerminal({
 }: {
   podName: string
   namespace: string
+  /** First-name username derived from the token; shown in the prompt. */
+  userName: string
   initialSize: { cols: number; rows: number }
   onDisconnected: () => void
   onConnectionChange: (connected: boolean) => void
@@ -175,14 +179,18 @@ function ShellTerminal({
   // Set the PTY size from inside the shell right at startup. The resize channel
   // cannot be trusted to arrive before bash draws its first prompt, and a PTY
   // stuck at 80 columns makes readline overwrite the line instead of wrapping.
+  // Also land in $HOME (the workspace mount) and create the bin dirs here,
+  // before bash starts: the exec default cwd is the image's working dir,
+  // which is not the mounted volume.
   const command = useMemo(() => [
     "/bin/bash",
     "--noprofile",
     "--norc",
     "-c",
-    `stty cols ${initialSize.cols} rows ${initialSize.rows} 2>/dev/null; ` +
-      "export PS1='sandbox:\\w\\$ '; exec /bin/bash --norc -i",
-  ], [initialSize])
+    `mkdir -p "$HOME/.local/bin" "$HOME/bin" 2>/dev/null; cd "$HOME" 2>/dev/null; ` +
+      `stty cols ${initialSize.cols} rows ${initialSize.rows} 2>/dev/null; ` +
+      `export PS1='${userName}@sandbox:\\w# '; exec /bin/bash --norc -i`,
+  ], [initialSize, userName])
 
   const { connected, onOutputRef, getSession } = usePodExec({
     namespace,

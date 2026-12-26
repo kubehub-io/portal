@@ -583,7 +583,7 @@ function tokenForSubprotocol(token: string): string {
   return btoa(token).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_")
 }
 
-/** Creates ~/bin and writes the user's kubeconfig-in-cluster files without blocking shell startup. */
+/** Creates ~/bin and ~/.local/bin and writes the user's kubeconfig-in-cluster files without blocking shell startup. */
 async function injectShellCredentials(
   base: string,
   dns: string,
@@ -594,7 +594,7 @@ async function injectShellCredentials(
 ): Promise<void> {
   const dir = "/var/run/secrets/kubernetes.io/serviceaccount"
   const command =
-    `mkdir -p ${userHomeDir()}/bin ${dir} && ` +
+    `mkdir -p ${userHomeDir()}/bin ${userHomeDir()}/.local/bin ${dir} && ` +
     `if [ -f /tmp/sa-ca/ca.crt ]; then cp /tmp/sa-ca/ca.crt ${dir}/ca.crt; fi && ` +
     `printf '%s' '${token}' > ${dir}/token && ` +
     `printf '%s' '${kubectlNamespace}' > ${dir}/namespace && ` +
@@ -752,6 +752,7 @@ async function createSandbox(
 ): Promise<SandboxHandle> {
   const sandboxUrl = `${base}/apis/${SANDBOX_API}/namespaces/${SANDBOX_NAMESPACE}/${SANDBOX_RESOURCE}/${name}`
   const homeDir = userHomeDir()
+  const userName = homeDir.split("/").pop() || "user"
   const fingerprint = configFingerprint(options, homeDir)
   const lifecycle = { shutdownTime: shutdownTime(), shutdownPolicy: "Delete" }
 
@@ -767,15 +768,18 @@ async function createSandbox(
       ? sandboxPodSpec.containers.find((item) => (item as Record<string, unknown>)?.name === "sandboxd") as Record<string, unknown> | undefined
       : undefined
     const sandboxContainerSecurity = sandboxContainer?.securityContext as Record<string, unknown> | undefined
-    const runsAsRoot =
-      sandboxContainerSecurity?.runAsUser === 0 &&
-      sandboxContainerSecurity?.runAsGroup === 0 &&
-      sandboxContainerSecurity?.runAsNonRoot === false
+    // The shell runs as the normal sandboxd user (uid 1000), like the
+    // upstream SandboxTemplate, not root: root with all capabilities dropped
+    // cannot even write a home directory owned by uid 1000.
+    const runsAsNormalUser =
+      sandboxContainerSecurity?.runAsUser === 1000 &&
+      sandboxContainerSecurity?.runAsGroup === 1000 &&
+      sandboxContainerSecurity?.runAsNonRoot === true
 
     // Pod templates are immutable once the controller has created the Pod.
     // Replace the Sandbox when its settings changed, or when it predates the
     // per-user/config-hash layout.
-    if (!runsAsRoot || annotations?.[CONFIG_FINGERPRINT_ANNOTATION] !== fingerprint) {
+    if (!runsAsNormalUser || annotations?.[CONFIG_FINGERPRINT_ANNOTATION] !== fingerprint) {
       await deleteResource(sandboxUrl, token, dns)
     } else {
       await requestJson(sandboxUrl, token, dns, {
@@ -804,15 +808,19 @@ async function createSandbox(
       name: "sandboxd",
       image: options.image,
       imagePullPolicy: "IfNotPresent",
+      // Land the shell in the mounted home.
+      workingDir: homeDir,
       env: [
         { name: "HOME", value: homeDir },
-        { name: "PATH", value: `${homeDir}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` },
-        { name: "PS1", value: "sandbox:\\w\\$ " },
+        { name: "PATH", value: `${homeDir}/.local/bin:${homeDir}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` },
+        { name: "PS1", value: `${userName}@sandbox:\\w# ` },
       ],
       ports: [{ containerPort: 8080, protocol: "TCP" }, { containerPort: 9090, protocol: "TCP" }],
       readinessProbe: { httpGet: { path: "/v1/health", port: 8080 } },
       resources: { requests: { cpu: "250m", "ephemeral-storage": "1Gi", memory: "512Mi" } },
-      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, runAsGroup: 0, runAsNonRoot: false, runAsUser: 0 },
+      // Normal-user shell (sandboxd, uid 1000), matching the home/volume
+      // ownership instead of fighting it as root.
+      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, runAsGroup: 1000, runAsNonRoot: true, runAsUser: 1000 },
       volumeMounts: [
         { name: WORKSPACE_VOLUME, mountPath: homeDir },
         { name: "satoken", mountPath: "/var/run/secrets/kubernetes.io/serviceaccount" },
@@ -820,7 +828,7 @@ async function createSandbox(
       ],
     }],
     restartPolicy: "OnFailure",
-    securityContext: { fsGroup: 0, runAsNonRoot: false, runAsUser: 0, runAsGroup: 0 },
+    securityContext: { fsGroup: 1000, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000 },
     volumes: [
       {
         name: WORKSPACE_VOLUME,
@@ -886,6 +894,8 @@ interface ClusterShellState {
   podName: string
   namespace: string
   isolation: ShellIsolation | null
+  /** The user's home directory in the shell (also their prompt username). */
+  homeDir: string | null
 }
 
 export function useClusterShell() {
@@ -895,6 +905,7 @@ export function useClusterShell() {
     podName: "",
     namespace: SANDBOX_NAMESPACE,
     isolation: null,
+    homeDir: null,
   })
   const [podNodeName] = useState<string | null>(null)
   const startedRef = useRef(false)
@@ -932,6 +943,7 @@ export function useClusterShell() {
         error: null,
         podName: "",
         isolation: null,
+        homeDir: userHomeDir(),
       }))
       const base = getK8sApiBase(cluster)
       const dns = cluster.status.publicDns
