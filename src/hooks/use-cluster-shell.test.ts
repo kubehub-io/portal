@@ -168,11 +168,20 @@ describe("useClusterShell sandbox lifecycle", () => {
     const container = (podSpec.containers as Record<string, unknown>[])[0]
     expect(container.env).toEqual(expect.arrayContaining([
       { name: "HOME", value: "/home/alice" },
-      { name: "PATH", value: "/home/alice/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
+      { name: "PATH", value: "/home/alice/.local/bin:/home/alice/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
+      { name: "PS1", value: "alice@sandbox:\\w# " },
     ]))
     expect(container.volumeMounts).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "workspace", mountPath: "/home/alice" }),
     ]))
+    expect(container.workingDir).toBe("/home/alice")
+    expect(container.securityContext).toEqual({
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+      runAsGroup: 1000,
+      runAsNonRoot: true,
+      runAsUser: 1000,
+    })
     unmount()
   })
 
@@ -232,7 +241,7 @@ describe("useClusterShell sandbox lifecycle", () => {
     const container = (podSpec.containers as Record<string, unknown>[])[0]
     expect(container.env).toEqual(expect.arrayContaining([
       { name: "HOME", value: "/home/alicia" },
-      { name: "PATH", value: "/home/alicia/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
+      { name: "PATH", value: "/home/alicia/.local/bin:/home/alicia/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
     ]))
     expect(container.volumeMounts).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "workspace", mountPath: "/home/alicia" }),

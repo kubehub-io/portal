@@ -40,9 +40,11 @@ import {
 } from "@/lib/navigation"
 import {
   navItemToFavorite,
+  resourceTypeToFavorite,
   useResourceNavStore,
   type FavoriteResource,
 } from "@/stores/resource-nav-store"
+import { resourceTypeKey } from "@/lib/resource-types"
 import { NavCustomizeDialog } from "@/components/layout/nav-customize-dialog"
 import { Brand, LogoMark } from "@/components/brand/logo"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -58,6 +60,10 @@ interface DisplayItem {
   reason?: string
   tooltip?: string
   customResource?: boolean
+  /** API coordinates of a discovered resource type, so the row can be pinned. */
+  group?: string
+  version?: string
+  kind?: string
 }
 
 function hrefPath(href: string): string {
@@ -217,6 +223,9 @@ function SidebarContent({ collapsed }: { collapsed: boolean }) {
         unreachable: isClusterStopped,
         reason: isClusterStopped ? "Cluster is stopped" : undefined,
         customResource: true,
+        group: entry.item.k8sGroup,
+        version: entry.item.k8sVersion,
+        kind: entry.item.k8sKind,
       })
     }
     return { ...group, items }
@@ -611,7 +620,21 @@ function NavGroup({
           collapsed={false}
           active={isActive(item)}
           onNavigate={onNavigate}
-          onFavorite={group.id === "control-plane" || item.customResource ? undefined : () => {
+          onFavorite={group.id === "control-plane" ? undefined : () => {
+            // Discovered resource types (CRDs, RBAC, ...) pin by API identity;
+            // curated tabs pin by their nav id.
+            if (item.customResource) {
+              if (item.group === undefined || !item.version || !item.kind) return
+              toggleFavorite(resourceTypeToFavorite({
+                key: resourceTypeKey(item.group, item.version, item.kind),
+                label: item.label,
+                href: item.href,
+                group: item.group,
+                version: item.version,
+                kind: item.kind,
+              }))
+              return
+            }
             const target = navItemToFavorite(item.id)
             if (target) toggleFavorite(target)
           }}
