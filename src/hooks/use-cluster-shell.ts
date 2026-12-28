@@ -752,7 +752,6 @@ async function createSandbox(
 ): Promise<SandboxHandle> {
   const sandboxUrl = `${base}/apis/${SANDBOX_API}/namespaces/${SANDBOX_NAMESPACE}/${SANDBOX_RESOURCE}/${name}`
   const homeDir = userHomeDir()
-  const userName = homeDir.split("/").pop() || "user"
   const fingerprint = configFingerprint(options, homeDir)
   const lifecycle = { shutdownTime: shutdownTime(), shutdownPolicy: "Delete" }
 
@@ -813,7 +812,7 @@ async function createSandbox(
       env: [
         { name: "HOME", value: homeDir },
         { name: "PATH", value: `${homeDir}/.local/bin:${homeDir}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` },
-        { name: "PS1", value: `${userName}@sandbox:\\w# ` },
+        { name: "PS1", value: "\\u@sandbox:\\w\\$ " },
       ],
       ports: [{ containerPort: 8080, protocol: "TCP" }, { containerPort: 9090, protocol: "TCP" }],
       readinessProbe: { httpGet: { path: "/v1/health", port: 8080 } },
@@ -894,8 +893,6 @@ interface ClusterShellState {
   podName: string
   namespace: string
   isolation: ShellIsolation | null
-  /** The user's home directory in the shell (also their prompt username). */
-  homeDir: string | null
 }
 
 export function useClusterShell() {
@@ -905,7 +902,6 @@ export function useClusterShell() {
     podName: "",
     namespace: SANDBOX_NAMESPACE,
     isolation: null,
-    homeDir: null,
   })
   const [podNodeName] = useState<string | null>(null)
   const startedRef = useRef(false)
@@ -943,7 +939,6 @@ export function useClusterShell() {
         error: null,
         podName: "",
         isolation: null,
-        homeDir: userHomeDir(),
       }))
       const base = getK8sApiBase(cluster)
       const dns = cluster.status.publicDns
