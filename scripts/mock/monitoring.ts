@@ -1,6 +1,12 @@
 import type { IncomingMessage } from "node:http"
+import { randomBytes } from "node:crypto"
 import { MOCK_ALERTMANAGER_CONFIG, MOCK_ALERTS, MOCK_RULE_NAMESPACES } from "./data.ts"
 import { readBody, sendJson, type Handler } from "./util.ts"
+
+/** Only a fake bot handle may appear in fixtures. */
+const MOCK_BOT_USERNAME = "kubehub_mock_bot"
+const MOCK_CHAT_ID = 123456789
+const LINK_FLIP_DELAY_MS = 4_000
 
 type RuleGroups = Array<Record<string, unknown>>
 type AlertConfig = Record<string, unknown>
@@ -19,6 +25,9 @@ interface MockMonitoringState {
   config: AlertConfig
   alerts: Array<Record<string, unknown>>
   silences: MockSilence[]
+  telegramLinked: boolean
+  pendingTelegramLink: { code: string; flipAt: number } | null
+  injectedTelegram: boolean
 }
 
 function silenceMatches(silence: MockSilence, alert: Record<string, unknown>): boolean {
@@ -52,9 +61,40 @@ function createState(): MockMonitoringState {
     config: JSON.parse(JSON.stringify(MOCK_ALERTMANAGER_CONFIG)),
     alerts: JSON.parse(JSON.stringify(MOCK_ALERTS)),
     silences: [],
+    telegramLinked: false,
+    pendingTelegramLink: null,
+    injectedTelegram: false,
   }
 }
 
+function rootReceiver(config: AlertConfig): Record<string, unknown> | undefined {
+  const route = config.route as { receiver?: string } | undefined
+  const receivers = config.receivers as Record<string, unknown>[] | undefined
+  return receivers?.find((r) => r.name === route?.receiver) ?? receivers?.[0]
+}
+
+/** Simulate the webhook storing the chat in the root receiver once flipped. */
+function maybeFlipTelegramLink(state: MockMonitoringState): void {
+  if (!state.telegramLinked && state.pendingTelegramLink && Date.now() >= state.pendingTelegramLink.flipAt) {
+    state.telegramLinked = true
+    state.pendingTelegramLink = null
+    const root = rootReceiver(state.config)
+    if (root) {
+      root.telegram_configs = [{ chat_id: MOCK_CHAT_ID }]
+      state.injectedTelegram = true
+    }
+  }
+}
+
+function clearTelegramLink(state: MockMonitoringState): void {
+  state.telegramLinked = false
+  state.pendingTelegramLink = null
+  if (state.injectedTelegram) {
+    const root = rootReceiver(state.config)
+    if (root) delete root.telegram_configs
+    state.injectedTelegram = false
+  }
+}
 export function monitoringHandler(): Handler {
   const state = createState()
 
@@ -99,6 +139,30 @@ export function monitoringHandler(): Handler {
       return sendJson(res, 200, { silenceID: silence.id })
     }
 
+    if (path === "/integrations/telegram/link" && method === "POST") {
+      const variant =
+        url.searchParams.get("variant") ??
+        (typeof req.headers["x-mock-telegram-variant"] === "string" ? req.headers["x-mock-telegram-variant"] : undefined)
+      const code = randomBytes(16).toString("hex")
+      state.pendingTelegramLink = { code, flipAt: Date.now() + LINK_FLIP_DELAY_MS }
+      const body: Record<string, string> = {
+        code,
+        expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      }
+      if (variant !== "unconfigured") {
+        body.bot_username = MOCK_BOT_USERNAME
+        if (variant !== "no-deep-link") {
+          body.deep_link = `https://t.me/${MOCK_BOT_USERNAME}?start=${code}`
+        }
+      }
+      return sendJson(res, 200, body)
+    }
+
+    if (path === "/integrations/telegram/unlink" && method === "POST") {
+      clearTelegramLink(state)
+      return sendJson(res, 200, { telegram_linked: false })
+    }
+
     if (path === "/prometheus/config/v1/rules" && method === "GET") {
       return sendJson(res, 200, state.rules)
     }
@@ -141,10 +205,11 @@ export function monitoringHandler(): Handler {
 
     if (path === "/alertmanager/api/v1/alerts") {
       if (method === "GET") {
+        maybeFlipTelegramLink(state)
         return sendJson(res, 200, {
           template_files: state.templateFiles,
           alertmanager_config: state.config,
-          telegram_linked: false,
+          telegram_linked: state.telegramLinked,
           slack_installed: false,
         })
       }

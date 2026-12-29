@@ -74,7 +74,7 @@ function startServer(name: string, scheme: string, port: number, handler: Handle
   return server
 }
 
-const MONITORING_API_PREFIXES = ["/alertmanager/", "/prometheus/config/v1/rules"]
+const MONITORING_API_PREFIXES = ["/alertmanager/", "/prometheus/config/v1/rules", "/integrations/"]
 const AGENT_CHAT_API_BASE = "/apis/agentchat-v202611"
 
 /** Monitoring and agent chat share the control plane port, so dispatch on path prefix. */

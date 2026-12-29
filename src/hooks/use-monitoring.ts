@@ -115,3 +115,47 @@ export function useSaveAlertmanagerConfig() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["monitoring", "alertconfig"] }),
   })
 }
+
+/** Poll how often to check whether Telegram has been linked. */
+const TELEGRAM_LINK_POLL_MS = 2_000
+
+export function useCreateTelegramLink() {
+  return useMutation({
+    mutationFn: () => monitoring.createTelegramLink(),
+  })
+}
+
+/**
+ * Whether Telegram is linked for this tenant. Polls every two seconds while
+ * `enabled` (and authenticated) until the link succeeds, then stops.
+ * Pass `refetchInterval: false` for a one-off status read.
+ */
+export function useTelegramLinked(options?: { enabled?: boolean; refetchInterval?: number | false }) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const enabled = (options?.enabled ?? true) && isAuthenticated
+  return useQuery({
+    queryKey: ["monitoring", "telegram-linked"],
+    queryFn: () => monitoring.getTelegramLinked(),
+    enabled,
+    refetchInterval: (query) => {
+      if (!enabled) return false
+      if (query.state.data === true) return false
+      return options?.refetchInterval ?? TELEGRAM_LINK_POLL_MS
+    },
+    retry: 1,
+  })
+}
+
+export function useUnlinkTelegram() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => monitoring.createTelegramUnlink(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["monitoring", "telegram-linked"] })
+      qc.invalidateQueries({ queryKey: ["monitoring", "alertconfig"] })
+    },
+  })
+}
+
+/** Alias matching the API function name. */
+export const useCreateTelegramUnlink = useUnlinkTelegram

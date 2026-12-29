@@ -322,10 +322,19 @@ export interface AlertmanagerConfigEnvelope {
 }
 
 export interface TelegramConfig {
-  bot_token?: string
-  chat_id?: number
+  // The bot itself is configured server-side, so there is no bot_token to
+  // send or receive. Linked entries come back with a numeric chat_id.
+  chat_id?: number | string
   disable_notifications?: boolean
   send_resolved?: boolean
+}
+
+/** Response from `POST /integrations/telegram/link`. */
+export interface TelegramLink {
+  code: string
+  expires_at: string
+  bot_username?: string
+  deep_link?: string
 }
 
 export interface EmailConfig {
@@ -393,4 +402,39 @@ export async function putAlertmanagerConfig(config: AlertmanagerConfig): Promise
       alertmanager_config: config,
     }),
   })
+}
+
+// ── Telegram linking ───────────────────────────────────────
+
+/**
+ * Mint a fresh linking code for this tenant. No body is sent: the tenant is
+ * taken from the JWT server-side. Each call overwrites any pending code.
+ * `bot_username`/`deep_link` are only present when the deployment has the
+ * Telegram bot configured.
+ */
+export async function createTelegramLink(): Promise<TelegramLink> {
+  const res = await monitoringFetch(`/integrations/telegram/link`, { method: "POST" })
+  return (await res.json()) as TelegramLink
+}
+
+/** Whether this tenant has a Telegram chat linked for alerts. */
+export async function getTelegramLinked(): Promise<boolean> {
+  const envelope = await getAlertmanagerEnvelope()
+  return envelope.telegram_linked === true
+}
+
+/** Response from `POST /integrations/telegram/unlink` (idempotent). */
+export interface TelegramUnlinkResponse {
+  telegram_linked: boolean
+}
+
+/**
+ * Unlink this tenant's Telegram chat. No body is sent: the tenant is taken
+ * from the JWT server-side. Clears the linked chat and any pending code;
+ * safe to call when not linked. Callers should refetch status afterwards
+ * rather than trusting this response alone.
+ */
+export async function createTelegramUnlink(): Promise<TelegramUnlinkResponse> {
+  const res = await monitoringFetch(`/integrations/telegram/unlink`, { method: "POST" })
+  return (await res.json()) as TelegramUnlinkResponse
 }

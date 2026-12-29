@@ -16,10 +16,13 @@ import {
   alertName,
   alertState,
   countBySeverity,
+  createTelegramLink,
+  createTelegramUnlink,
   formatAlertAge,
   getAlertSeverity,
   getAlertmanagerConfig,
   getRules,
+  getTelegramLinked,
   highestSeverity,
   isAlertActive,
   createSilence,
@@ -39,7 +42,8 @@ function jsonResponse(body: unknown): Response {
     status: 200,
     json: async () => body,
     text: async () => JSON.stringify(body),
-  } as Response
+    headers: { get: () => null },
+  } as unknown as Response
 }
 
 beforeEach(() => {
@@ -333,5 +337,63 @@ describe("alertEntity", () => {
 
   it("is undefined without labels", () => {
     expect(alertEntity({})).toBeUndefined()
+  })
+})
+
+describe("telegram linking", () => {
+  it("creates a link with a POST and no body", async () => {
+    const link = {
+      code: "0123456789abcdef0123456789abcdef",
+      expires_at: "2026-09-27T18:00:00Z",
+      bot_username: "kubehub_mock_bot",
+      deep_link: "https://t.me/kubehub_mock_bot?start=0123456789abcdef0123456789abcdef",
+    }
+    authFetchAtMock.mockResolvedValue(jsonResponse(link))
+
+    await expect(createTelegramLink()).resolves.toEqual(link)
+    expect(authFetchAtMock).toHaveBeenCalledWith("https://alertmanager.example.test", "/integrations/telegram/link", {
+      method: "POST",
+    })
+    const init = authFetchAtMock.mock.calls[0][2] as RequestInit
+    expect(init.body).toBeUndefined()
+  })
+
+  it("unlinks with a POST and no body and returns telegram_linked false", async () => {
+    authFetchAtMock.mockResolvedValue(jsonResponse({ telegram_linked: false }))
+
+    await expect(createTelegramUnlink()).resolves.toEqual({ telegram_linked: false })
+    expect(authFetchAtMock).toHaveBeenCalledWith(
+      "https://alertmanager.example.test",
+      "/integrations/telegram/unlink",
+      { method: "POST" },
+    )
+    const init = authFetchAtMock.mock.calls[0][2] as RequestInit
+    expect(init.body).toBeUndefined()
+  })
+
+  it("reads telegram_linked from the config envelope", async () => {
+    authFetchAtMock.mockResolvedValue(
+      jsonResponse({ alertmanager_config: { route: {} }, telegram_linked: true }),
+    )
+    await expect(getTelegramLinked()).resolves.toBe(true)
+    expect(authFetchAtMock.mock.calls[0][1]).toBe("/alertmanager/api/v1/alerts")
+
+    authFetchAtMock.mockResolvedValue(
+      jsonResponse({ alertmanager_config: { route: {} }, telegram_linked: false }),
+    )
+    await expect(getTelegramLinked()).resolves.toBe(false)
+
+    authFetchAtMock.mockResolvedValue(jsonResponse({ alertmanager_config: { route: {} } }))
+    await expect(getTelegramLinked()).resolves.toBe(false)
+  })
+
+  it("keeps listAlerts returning the alerts from the v2 endpoint", async () => {
+    authFetchAtMock.mockResolvedValue(jsonResponse([nodeDown]))
+    await expect(listAlerts()).resolves.toEqual([nodeDown])
+    expect(authFetchAtMock).toHaveBeenCalledWith(
+      "https://alertmanager.example.test",
+      "/alertmanager/api/v2/alerts",
+      { cache: "no-store" },
+    )
   })
 })
