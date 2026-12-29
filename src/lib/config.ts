@@ -12,6 +12,11 @@ export interface AppConfig {
   }
   monitoringConfig?: {
     perses?: string
+    /**
+     * Base URL of the monitoring API (origin only, e.g.
+     * https://alertmanager.<svcZone>). Empty keeps same-origin relative calls.
+     */
+    apiUrl?: string
   }
 }
 
@@ -24,6 +29,9 @@ const DEFAULTS: AppConfig = {
   webShellConfig: {
     image: "ghcr.io/kubehub-io/portal-webshell:main-20260731-7",
     specVersion: "1",
+  },
+  monitoringConfig: {
+    apiUrl: "",
   },
 }
 

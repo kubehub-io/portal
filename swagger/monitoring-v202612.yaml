@@ -1,0 +1,507 @@
+openapi: 3.0.3
+info:
+  title: Monitoring Public API
+  version: v202612
+  description: >
+    The portal consumes the monitoring API through the standard
+    Alertmanager v2 API, the Mimir tenant Alertmanager config API, and
+    the Mimir ruler config API — all served by monitoring-api itself
+    (single aggregated, cross-region surface). The legacy custom surface
+    under /apis/monitoring-v202609 (rules, notification-settings,
+    alertconfig, alerts) is removed.
+
+    Auth: user JWT (Bearer) on all paths below. The same Alertmanager
+    paths also accept a per-tenant datasource token when called by
+    Grafana; config writes with that token are rejected (403) —
+    Grafana is read-only, the portal is the write path.
+
+    Secrets: platform credentials (Telegram bot token, SMTP relay
+    auth, Slack workspace tokens) are never returned by any endpoint.
+    Config GET returns the tenant's real destinations (email
+    addresses, Telegram chat_id, Slack channel, Teams/webhook URLs)
+    with credential fields omitted.
+servers:
+  - url: /
+    description: Monitoring API root (same gateway host)
+security:
+  - BearerAuth: []
+paths:
+  /alertmanager/api/v2/alerts:
+    get:
+      summary: List alerts across all regions
+      description: Aggregated fan-out to every regional Alertmanager. Alerts for deleted nodes/clusters (per control plane) are suppressed. Partial failures return alerts from healthy regions.
+      operationId: listAlerts
+      parameters:
+        - {name: active, in: query, schema: {type: boolean, default: true}}
+        - {name: silenced, in: query, schema: {type: boolean, default: true}}
+        - {name: inhibited, in: query, schema: {type: boolean, default: true}}
+        - {name: unprocessed, in: query, schema: {type: boolean, default: true}}
+        - {name: filter, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: receiver, in: query, schema: {type: string}}
+        - {name: receiver_matchers, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+      responses:
+        '200':
+          description: Alerts
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Alert'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/AmError'}
+        '503': {$ref: '#/components/responses/AmError'}
+    post:
+      summary: Send alerts (routed by cluster label when resolvable)
+      operationId: postAlerts
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AlertPost'}}}}
+      responses:
+        '200': {description: Accepted}
+        '400': {$ref: '#/components/responses/AmError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/AmError'}
+  /alertmanager/api/v2/alerts/groups:
+    get:
+      summary: List alert groups across all regions
+      operationId: listAlertGroups
+      parameters:
+        - {name: active, in: query, schema: {type: boolean, default: true}}
+        - {name: silenced, in: query, schema: {type: boolean, default: true}}
+        - {name: inhibited, in: query, schema: {type: boolean, default: true}}
+        - {name: muted, in: query, schema: {type: boolean, default: true}}
+        - {name: filter, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: receiver, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Alert groups
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AlertGroup'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/AmError'}
+  /alertmanager/api/v2/status:
+    get:
+      summary: Aggregated Alertmanager status
+      operationId: getAlertmanagerStatus
+      responses:
+        '200':
+          description: Status (config.original is the rendered config YAML, secrets stripped)
+          content: {application/json: {schema: {$ref: '#/components/schemas/AlertmanagerStatus'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /alertmanager/api/v2/receivers:
+    get:
+      summary: List receiver names
+      operationId: listReceivers
+      responses:
+        '200':
+          description: Receivers
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Receiver'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /alertmanager/api/v2/silences:
+    get:
+      summary: List silences across all regions (deduplicated by content)
+      operationId: listSilences
+      parameters:
+        - {name: filter, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: active, in: query, schema: {type: boolean, default: true}}
+        - {name: expired, in: query, schema: {type: boolean, default: true}}
+        - {name: pending, in: query, schema: {type: boolean, default: true}}
+      responses:
+        '200':
+          description: Silences
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Silence'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/AmError'}
+    post:
+      summary: Create a silence in all regions (this is "dismiss")
+      operationId: createSilence
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SilencePost'}}}
+      responses:
+        '200':
+          description: Created
+          content: {application/json: {schema: {$ref: '#/components/schemas/SilenceCreated'}}}
+        '400': {$ref: '#/components/responses/AmError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/AmError'}
+  /alertmanager/api/v2/silence/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Get a silence by id (first region that has it)
+      operationId: getSilence
+      responses:
+        '200':
+          description: Silence
+          content: {application/json: {schema: {$ref: '#/components/schemas/Silence'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/AmError'}
+    delete:
+      summary: Expire a silence (fan-out delete; 200 if any region deleted it)
+      operationId: deleteSilence
+      responses:
+        '200':
+          description: Deleted
+          content: {application/json: {schema: {type: object, properties: {message: {type: string}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/AmError'}
+  /alertmanager/api/v1/alerts:
+    get:
+      summary: Get tenant Alertmanager config (real destinations, secrets stripped)
+      description: >
+        receivers reflect the destinations configured in the portal
+        (emails, Telegram chat_id, Slack channel, Teams/webhook URLs),
+        merged into the root receiver. Credential fields (bot_token,
+        SMTP smarthost/auth, Slack app_token/api_url) are never present.
+        telegram_linked / slack_installed are portal extensions.
+      operationId: getAlertmanagerConfig
+      responses:
+        '200':
+          description: Config
+          content: {application/json: {schema: {$ref: '#/components/schemas/CortexConfig'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      summary: Replace tenant Alertmanager config (portal JWT only)
+      description: >
+        Whole-config replace. Server-only platform state (Slack token,
+        Telegram link codes) is preserved across posts. Any credential
+        fields sent are stripped and ignored — platform credentials are
+        injected server-side. Writes authenticated with a Grafana
+        datasource tenant token are rejected 403 (read-only via Grafana).
+      operationId: postAlertmanagerConfig
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CortexConfigPost'}}}
+      responses:
+        '201': {description: Stored}
+        '400': {$ref: '#/components/responses/AmError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/AmError'}
+    delete:
+      summary: Delete tenant Alertmanager config (portal JWT only)
+      operationId: deleteAlertmanagerConfig
+      responses:
+        '200': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/AmError'}
+  /prometheus/config/v1/rules:
+    get:
+      summary: List rule groups by namespace (includes read-only system namespace "kubehub")
+      operationId: listRuleGroups
+      responses:
+        '200':
+          description: Map of namespace to rule groups
+          content: {application/json: {schema: {type: object, additionalProperties: {type: array, items: {$ref: '#/components/schemas/RuleGroup'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /prometheus/config/v1/rules/{namespace}:
+    parameters:
+      - {name: namespace, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Get rule groups for a namespace
+      operationId: getRuleGroupsByNamespace
+      responses:
+        '200':
+          description: Single-key map
+          content: {application/json: {schema: {type: object, additionalProperties: {type: array, items: {$ref: '#/components/schemas/RuleGroup'}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+    post:
+      summary: Create or replace rule groups in a namespace (JSON or YAML array body)
+      description: Namespace "kubehub" is reserved/read-only (403).
+      operationId: postRuleGroups
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RuleGroup'}}}
+          application/yaml: {schema: {type: array, items: {$ref: '#/components/schemas/RuleGroup'}}}
+      responses:
+        '202': {description: Stored}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+    delete:
+      summary: Delete a rule namespace (403 for "kubehub")
+      operationId: deleteRuleNamespace
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+  /prometheus/config/v1/rules/{namespace}/{group}:
+    parameters:
+      - {name: namespace, in: path, required: true, schema: {type: string}}
+      - {name: group, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Get one rule group
+      operationId: getRuleGroup
+      responses:
+        '200':
+          description: Rule group
+          content: {application/json: {schema: {$ref: '#/components/schemas/RuleGroup'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+    delete:
+      summary: Delete one rule group (deletes namespace if it was the last group)
+      operationId: deleteRuleGroup
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+  /integrations/telegram/link:
+    post:
+      summary: Create a Telegram linking code (portal-only onboarding)
+      description: Show deep_link (or the code) to the user; after the user opens it in Telegram and taps Start, the chat is linked and appears in the config GET receivers.
+      operationId: postTelegramLink
+      responses:
+        '200':
+          description: Link info
+          content: {application/json: {schema: {$ref: '#/components/schemas/TelegramLink'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /integrations/slack/start:
+    get:
+      summary: Start Slack app installation (portal-only onboarding, OAuth redirect)
+      description: >
+        Default: 302 redirect to Slack OAuth consent. With ?format=json
+        or Accept: application/json, returns 200 {"url","expires_at"}
+        instead — for static browser clients that cannot attach the
+        Authorization header to a navigation nor read redirect targets
+        from fetch(). The URL (including single-use state, 10m expiry)
+        is identical in both modes. Completing OAuth flips
+        slack_installed=true in GET /alertmanager/api/v1/alerts.
+      operationId: getSlackStart
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema: {type: string, enum: [json]}
+          description: Set to "json" for the JSON response mode.
+      responses:
+        '200':
+          description: OAuth URL as JSON (format=json or Accept application/json)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: {type: string, format: uri}
+                  expires_at: {type: string, format: date-time}
+        '302': {description: Redirect to Slack OAuth consent (default mode)}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Unauthorized:
+      description: Unauthorized
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    ErrorResponse:
+      description: Error
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    AmError:
+      description: Alertmanager-style error
+      content: {application/json: {schema: {$ref: '#/components/schemas/AmError'}}}
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error: {type: string}
+    AmError:
+      type: object
+      properties:
+        status: {type: string}
+        errorType: {type: string}
+        error: {type: string}
+    Alert:
+      type: object
+      properties:
+        labels: {type: object, additionalProperties: {type: string}}
+        annotations: {type: object, additionalProperties: {type: string}}
+        status:
+          type: object
+          properties:
+            state: {type: string, enum: [unprocessed, active, suppressed]}
+            silencedBy: {type: array, items: {type: string}}
+            inhibitedBy: {type: array, items: {type: string}}
+            mutedBy: {type: array, items: {type: string}}
+        receivers: {type: array, items: {$ref: '#/components/schemas/Receiver'}}
+        fingerprint: {type: string}
+        startsAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        generatorURL: {type: string}
+    AlertPost:
+      type: object
+      required: [labels]
+      properties:
+        labels: {type: object, additionalProperties: {type: string}}
+        annotations: {type: object, additionalProperties: {type: string}}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        generatorURL: {type: string}
+    AlertGroup:
+      type: object
+      properties:
+        labels: {type: object, additionalProperties: {type: string}}
+        routeLabels: {type: object, additionalProperties: {type: string}}
+        receiver: {$ref: '#/components/schemas/Receiver'}
+        alerts: {type: array, items: {$ref: '#/components/schemas/Alert'}}
+    Receiver:
+      type: object
+      properties:
+        name: {type: string}
+    Matcher:
+      type: object
+      required: [name, value]
+      properties:
+        name: {type: string}
+        value: {type: string}
+        isRegex: {type: boolean}
+        isEqual: {type: boolean}
+    Silence:
+      type: object
+      properties:
+        id: {type: string}
+        matchers: {type: array, items: {$ref: '#/components/schemas/Matcher'}}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        createdBy: {type: string}
+        comment: {type: string}
+        status:
+          type: object
+          properties:
+            state: {type: string, enum: [active, expired, pending]}
+        updatedAt: {type: string, format: date-time}
+    SilencePost:
+      type: object
+      required: [matchers, startsAt, endsAt, createdBy, comment]
+      properties:
+        matchers: {type: array, items: {$ref: '#/components/schemas/Matcher'}}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        createdBy: {type: string}
+        comment: {type: string}
+    SilenceCreated:
+      type: object
+      properties:
+        silenceID: {type: string}
+    AlertmanagerStatus:
+      type: object
+      properties:
+        cluster:
+          type: object
+          properties:
+            status: {type: string}
+            peers: {type: array, items: {type: object, additionalProperties: true}}
+        versionInfo:
+          type: object
+          properties:
+            version: {type: string}
+            branch: {type: string}
+            buildUser: {type: string}
+            buildDate: {type: string}
+            goVersion: {type: string}
+        config:
+          type: object
+          properties:
+            original: {type: string}
+        uptime: {type: string, format: date-time}
+    CortexConfig:
+      type: object
+      properties:
+        template_files: {type: object, additionalProperties: {type: string}}
+        alertmanager_config: {$ref: '#/components/schemas/AlertmanagerConfig'}
+        telegram_linked: {type: boolean, description: Portal extension}
+        slack_installed: {type: boolean, description: Portal extension}
+    CortexConfigPost:
+      type: object
+      properties:
+        template_files: {type: object, additionalProperties: {type: string}}
+        alertmanager_config: {$ref: '#/components/schemas/AlertmanagerConfig'}
+    AlertmanagerConfig:
+      type: object
+      properties:
+        route: {$ref: '#/components/schemas/Route'}
+        receivers: {type: array, items: {$ref: '#/components/schemas/ReceiverFull'}}
+        inhibit_rules:
+          type: array
+          items: {type: object, additionalProperties: true}
+    Route:
+      type: object
+      properties:
+        receiver: {type: string}
+        group_by: {type: array, items: {type: string}}
+        group_wait: {type: string}
+        group_interval: {type: string}
+        repeat_interval: {type: string}
+        matchers: {type: array, items: {$ref: '#/components/schemas/Matcher'}}
+        routes: {type: array, items: {$ref: '#/components/schemas/Route'}}
+    ReceiverFull:
+      type: object
+      properties:
+        name: {type: string}
+        telegram_configs:
+          type: array
+          items:
+            type: object
+            properties:
+              chat_id: {description: 'Number or "@channel"', anyOf: [{type: integer, format: int64}, {type: string}]}
+              send_resolved: {type: boolean}
+              disable_notifications: {type: boolean}
+        email_configs:
+          type: array
+          items:
+            type: object
+            properties:
+              to: {type: string}
+              send_resolved: {type: boolean}
+              require_tls: {type: boolean}
+        slack_configs:
+          type: array
+          items:
+            type: object
+            properties:
+              channel: {type: string}
+              send_resolved: {type: boolean}
+        msteams_configs:
+          type: array
+          items:
+            type: object
+            properties:
+              webhook_url: {type: string}
+              send_resolved: {type: boolean}
+        msteamsv2_configs:
+          type: array
+          items:
+            type: object
+            properties:
+              webhook_url: {type: string}
+              send_resolved: {type: boolean}
+        webhook_configs:
+          type: array
+          items:
+            type: object
+            properties:
+              url: {type: string}
+              max_alerts: {type: integer, format: int64}
+              send_resolved: {type: boolean}
+    RuleGroup:
+      type: object
+      properties:
+        name: {type: string}
+        interval: {type: string}
+        rules: {type: array, items: {$ref: '#/components/schemas/MonitoringRule'}}
+    MonitoringRule:
+      type: object
+      properties:
+        alert: {type: string}
+        expr: {type: string}
+        for: {type: string}
+        labels: {type: object, additionalProperties: {type: string}}
+        annotations: {type: object, additionalProperties: {type: string}}
+    TelegramLink:
+      type: object
+      properties:
+        code: {type: string}
+        expires_at: {type: string, format: date-time}
+        bot_username: {type: string}
+        deep_link: {type: string}

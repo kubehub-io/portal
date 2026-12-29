@@ -14,6 +14,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   useCreatePersonalAccessToken,
@@ -27,6 +34,40 @@ import {
   type PersonalAccessTokenPermission,
 } from "@/lib/api/control-plane"
 import { Check, Copy, Loader2, Plus } from "lucide-react"
+
+export type PersonalAccessTokenExpiryOption = "1day" | "7days" | "1month" | "3months" | "never"
+
+export const PAT_EXPIRY_OPTIONS: Array<{ value: PersonalAccessTokenExpiryOption; label: string }> = [
+  { value: "1day", label: "1 day" },
+  { value: "7days", label: "7 days" },
+  { value: "1month", label: "1 month" },
+  { value: "3months", label: "3 months" },
+  { value: "never", label: "Until deleted" },
+]
+
+/** Expiration timestamp for a dropdown choice; undefined means no expiration. */
+export function patExpiryDate(
+  option: PersonalAccessTokenExpiryOption,
+  now: Date = new Date(),
+): string | undefined {
+  if (option === "never") return undefined
+  const date = new Date(now)
+  switch (option) {
+    case "1day":
+      date.setDate(date.getDate() + 1)
+      break
+    case "7days":
+      date.setDate(date.getDate() + 7)
+      break
+    case "1month":
+      date.setMonth(date.getMonth() + 1)
+      break
+    case "3months":
+      date.setMonth(date.getMonth() + 3)
+      break
+  }
+  return date.toISOString()
+}
 
 function formatDate(value?: string | null): string {
   if (!value) return "Never"
@@ -50,7 +91,7 @@ export default function PersonalAccessTokensPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState("")
   const [permissions, setPermissions] = useState<PersonalAccessTokenPermission[]>([])
-  const [expiresAt, setExpiresAt] = useState("")
+  const [expiryOption, setExpiryOption] = useState<PersonalAccessTokenExpiryOption>("never")
   const [formError, setFormError] = useState<string | null>(null)
   const [created, setCreated] = useState<PersonalAccessTokenCreateResponse | null>(null)
   const [copied, setCopied] = useState(false)
@@ -59,7 +100,7 @@ export default function PersonalAccessTokensPage() {
   const openCreate = () => {
     setName("")
     setPermissions([])
-    setExpiresAt("")
+    setExpiryOption("never")
     setFormError(null)
     setCreated(null)
     setCopied(false)
@@ -80,6 +121,12 @@ export default function PersonalAccessTokensPage() {
     )
   }
 
+  const allSelected = permissions.length === PERSONAL_ACCESS_TOKEN_PERMISSIONS.length
+  const someSelected = permissions.length > 0 && !allSelected
+  const toggleAllPermissions = (checked: boolean) => {
+    setPermissions(checked ? [...PERSONAL_ACCESS_TOKEN_PERMISSIONS] : [])
+  }
+
   const handleCreate = () => {
     const trimmed = name.trim()
     if (!trimmed) {
@@ -90,15 +137,7 @@ export default function PersonalAccessTokensPage() {
       setFormError("The name must be 100 characters or fewer.")
       return
     }
-    let expiresIso: string | undefined
-    if (expiresAt) {
-      const date = new Date(expiresAt)
-      if (Number.isNaN(date.getTime())) {
-        setFormError("Enter a valid expiration date, or leave it blank for no expiration.")
-        return
-      }
-      expiresIso = date.toISOString()
-    }
+    const expiresIso = patExpiryDate(expiryOption)
     setFormError(null)
     create.mutate(
       {
@@ -277,7 +316,19 @@ export default function PersonalAccessTokensPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs text-muted-foreground">Permissions</Label>
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs text-muted-foreground">Permissions</Label>
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="pat-permission-all"
+                        checked={someSelected ? "indeterminate" : allSelected}
+                        onCheckedChange={(checked) => toggleAllPermissions(checked === true)}
+                      />
+                      <Label htmlFor="pat-permission-all" className="cursor-pointer text-xs font-normal">
+                        Select all permissions
+                      </Label>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                     {PERSONAL_ACCESS_TOKEN_PERMISSIONS.map((permission) => (
                       <div key={permission} className="flex items-center gap-2">
@@ -304,14 +355,23 @@ export default function PersonalAccessTokensPage() {
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="pat-expires-at" className="text-xs text-muted-foreground">
-                    Expires at (optional)
+                    Expires at
                   </Label>
-                  <Input
-                    id="pat-expires-at"
-                    type="datetime-local"
-                    value={expiresAt}
-                    onChange={(e) => setExpiresAt(e.target.value)}
-                  />
+                  <Select
+                    value={expiryOption}
+                    onValueChange={(value) => setExpiryOption(value as PersonalAccessTokenExpiryOption)}
+                  >
+                    <SelectTrigger id="pat-expires-at">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PAT_EXPIRY_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               {createError && <p className="text-sm text-destructive">{createError}</p>}

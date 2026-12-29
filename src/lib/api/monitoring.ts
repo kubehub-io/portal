@@ -1,15 +1,28 @@
-import { authFetch, readETag } from "@/lib/api/http"
+import { authFetchAt } from "@/lib/api/http"
+import { getConfig } from "@/lib/config"
 
-/** Server URL declared by swagger/monitoring-v202608.yaml. */
-const API_BASE = "/apis/monitoring-v202609"
+/**
+ * Monitoring API client (swagger/monitoring-v202612.yaml). The service lives
+ * on its own host, configured via `monitoringConfig.apiUrl` in config.json
+ * (origin only); calls use the portal bearer token but never go through the
+ * control-plane apiUrl or the adminapis surface.
+ */
+async function monitoringFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  const { monitoringConfig } = await getConfig()
+  const base = (monitoringConfig?.apiUrl ?? "").replace(/\/+$/, "")
+  return authFetchAt(base, path, options)
+}
+
+/** Read-only system rule namespace served by the ruler API; never editable here. */
+export const SYSTEM_RULE_NAMESPACE = "kubehub"
 
 // ── Alerts ───────────────────────────────────────────────
 
 /**
- * An alert as returned by `GET /alerts`. The spec leaves the item schema open
- * (`additionalProperties: true`), so this mirrors the Alertmanager v2 payload
- * the API forwards, plus the merged-in `region` of the monitoring underlay.
- * The legacy `state`/`activeAt` fields are kept as fallbacks.
+ * An alert as returned by `GET /alertmanager/api/v2/alerts`: the standard
+ * Alertmanager v2 payload, plus the merged-in top-level `region` of the
+ * monitoring underlay. The legacy `state`/`activeAt` fields are kept as
+ * fallbacks for older payloads.
  */
 export interface Alert {
   labels?: Record<string, string>
@@ -133,15 +146,15 @@ export function formatAlertAge(alert: Alert, now = Date.now()): string {
 }
 
 export interface AlertsQuery {
-  /** forwarded verbatim to every monitoring underlay */
+  /** Alertmanager matcher syntax, forwarded verbatim to every underlay. */
   filter?: string[]
   receiver?: string[]
+  /** Matcher syntax narrowing by receiver, as `receiver_matchers[]`. */
+  receiverMatchers?: string[]
   silenced?: boolean
   active?: boolean
   inhibited?: boolean
   unprocessed?: boolean
-  matcher?: string[]
-  skipError?: boolean
 }
 
 function buildAlertQuery(params?: AlertsQuery): string {
@@ -149,28 +162,91 @@ function buildAlertQuery(params?: AlertsQuery): string {
   const search = new URLSearchParams()
   for (const filter of params.filter ?? []) search.append("filter", filter)
   for (const receiver of params.receiver ?? []) search.append("receiver", receiver)
-  for (const matcher of params.matcher ?? []) search.append("matcher[]", matcher)
+  for (const matcher of params.receiverMatchers ?? []) search.append("receiver_matchers[]", matcher)
   if (params.silenced !== undefined) search.set("silenced", String(params.silenced))
   if (params.active !== undefined) search.set("active", String(params.active))
   if (params.inhibited !== undefined) search.set("inhibited", String(params.inhibited))
   if (params.unprocessed !== undefined) search.set("unprocessed", String(params.unprocessed))
-  if (params.skipError !== undefined) search.set("skipError", String(params.skipError))
   const qs = search.toString()
   return qs ? `?${qs}` : ""
 }
 
 export async function listAlerts(params?: AlertsQuery): Promise<Alert[]> {
   // This endpoint is polled, so it must never be served from the HTTP cache.
-  const res = await authFetch(`${API_BASE}/alerts${buildAlertQuery(params)}`, { cache: "no-store" })
+  const res = await monitoringFetch(`/alertmanager/api/v2/alerts${buildAlertQuery(params)}`, { cache: "no-store" })
   const data = (await res.json()) as Alert[] | { alerts?: Alert[] }
   return Array.isArray(data) ? data : (data.alerts ?? [])
+}
+
+// ── Silences (dismissing alerts) ─────────────────────────
+
+export interface SilenceMatcher {
+  name: string
+  value: string
+  isRegex?: boolean
+  isEqual?: boolean
+}
+
+export interface CreateSilenceRequest {
+  matchers: SilenceMatcher[]
+  startsAt: string
+  endsAt: string
+  createdBy: string
+  comment: string
+}
+
+export interface CreateSilenceResponse {
+  silenceID?: string
+}
+
+/** How long a one-click dismiss silences an alert. */
+export const SILENCE_DURATION_MS = 60 * 60 * 1000
+
+/**
+ * Silence that dismisses exactly this alert: one equality matcher per alert
+ * label, so other alerts sharing only `alertname` stay firing.
+ */
+export function silenceForAlert(
+  alert: Alert,
+  options: {
+    createdBy: string
+    durationMs?: number
+    comment?: string
+    now?: Date
+  },
+): CreateSilenceRequest {
+  const now = options.now ?? new Date()
+  const duration = options.durationMs ?? SILENCE_DURATION_MS
+  const labels = alert.labels ?? {}
+  const matchers: SilenceMatcher[] =
+    Object.entries(labels).length > 0
+      ? Object.entries(labels).map(([name, value]) => ({ name, value, isRegex: false, isEqual: true }))
+      : [{ name: "alertname", value: alertName(alert), isRegex: false, isEqual: true }]
+  return {
+    matchers,
+    startsAt: now.toISOString(),
+    endsAt: new Date(now.getTime() + duration).toISOString(),
+    createdBy: options.createdBy,
+    comment: options.comment ?? `Dismissed from Portal: ${alertName(alert)}`,
+  }
+}
+
+export async function createSilence(req: CreateSilenceRequest): Promise<CreateSilenceResponse> {
+  const res = await monitoringFetch(`/alertmanager/api/v2/silences`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  })
+  return (await res.json()) as CreateSilenceResponse
 }
 
 // ── Rules ────────────────────────────────────────────────
 
 export interface MonitoringRule {
-  /** alert name; recording rules leave this empty and only carry an expr */
+  /** alert name; recording rules use `record` instead */
   alert?: string
+  /** recording rule name */
+  record?: string
   expr?: string
   /** pending duration, Prometheus duration syntax (e.g. "5m") */
   for?: string
@@ -195,65 +271,55 @@ export interface NamespaceRules {
   groups: RuleGroup[]
 }
 
-export interface EtagResult<T> {
-  data: T
-  etag?: string
+/**
+ * List rule namespaces. The ruler API returns a namespace -> groups map and
+ * includes the read-only system namespace, which is filtered out here so the
+ * editable UI never offers it.
+ */
+export async function listRuleNamespaces(): Promise<NamespaceRules[]> {
+  const res = await monitoringFetch(`/prometheus/config/v1/rules`)
+  const data = (await res.json()) as Record<string, RuleGroup[]>
+  return Object.entries(data ?? {})
+    .filter(([namespace]) => namespace !== SYSTEM_RULE_NAMESPACE)
+    .map(([namespace, groups]) => ({ namespace, groups }))
+    .sort((a, b) => a.namespace.localeCompare(b.namespace))
 }
 
-export async function listRuleNamespaces(): Promise<EtagResult<NamespaceRules[]>> {
-  const res = await authFetch(`${API_BASE}/rules`)
-  const data = (await res.json()) as NamespaceRules[] | { items?: NamespaceRules[] }
-  return {
-    data: Array.isArray(data) ? data : (data.items ?? []),
-    etag: readETag(res),
-  }
+/** Rule groups for one namespace. The ruler API answers a single-key map. */
+export async function getRules(namespace: string): Promise<CreateRuleRequest> {
+  const res = await monitoringFetch(`/prometheus/config/v1/rules/${encodeURIComponent(namespace)}`)
+  const data = (await res.json()) as Record<string, RuleGroup[]>
+  return { name: namespace, groups: data[namespace] ?? [] }
 }
 
-export async function getRules(namespace: string): Promise<EtagResult<CreateRuleRequest>> {
-  const res = await authFetch(`${API_BASE}/rules/${encodeURIComponent(namespace)}`)
-  return { data: (await res.json()) as CreateRuleRequest, etag: readETag(res) }
-}
-
-export async function putRules(
-  namespace: string,
-  req: CreateRuleRequest,
-  etag?: string,
-): Promise<EtagResult<{ message?: string }>> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" }
-  if (etag) headers["If-Match"] = etag
-  const res = await authFetch(`${API_BASE}/rules/${encodeURIComponent(namespace)}`, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify(req),
+/** Create or replace a namespace's rule groups. The ruler expects a bare groups array. */
+export async function putRules(namespace: string, req: CreateRuleRequest): Promise<void> {
+  await monitoringFetch(`/prometheus/config/v1/rules/${encodeURIComponent(namespace)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req.groups ?? []),
   })
-  const text = await res.text()
-  let body: { message?: string } = {}
-  try {
-    body = text ? (JSON.parse(text) as { message?: string }) : {}
-  } catch {
-    body = {}
-  }
-  return { data: body, etag: readETag(res) }
 }
 
-export async function deleteRules(namespace: string, etag?: string): Promise<void> {
-  const headers: Record<string, string> = {}
-  if (etag) headers["If-Match"] = etag
-  await authFetch(`${API_BASE}/rules/${encodeURIComponent(namespace)}`, {
+export async function deleteRules(namespace: string): Promise<void> {
+  await monitoringFetch(`/prometheus/config/v1/rules/${encodeURIComponent(namespace)}`, {
     method: "DELETE",
-    headers,
   })
 }
 
 // ── Alertmanager configuration ───────────────────────────
 
 /**
- * The API models alertmanager configurations as a collection but only exposes the
- * single well-known `default` configuration, so that is all the UI can list.
+ * Envelope returned by the tenant Alertmanager config API. The portal edits
+ * only `alertmanager_config`; `template_files` is preserved across saves and
+ * the linked/installed flags describe platform state the server keeps.
  */
-export const ALERTMANAGER_CONFIG_NAMES = ["default"] as const
-export type AlertmanagerConfigName = (typeof ALERTMANAGER_CONFIG_NAMES)[number]
-export const DEFAULT_ALERTMANAGER_CONFIG: AlertmanagerConfigName = "default"
+export interface AlertmanagerConfigEnvelope {
+  template_files?: Record<string, string>
+  alertmanager_config: AlertmanagerConfig
+  telegram_linked?: boolean
+  slack_installed?: boolean
+}
 
 export interface TelegramConfig {
   bot_token?: string
@@ -301,33 +367,30 @@ export interface AlertmanagerConfig {
   receivers?: AlertmanagerReceiver[]
 }
 
-export function listAlertmanagerConfigNames(): AlertmanagerConfigName[] {
-  return [...ALERTMANAGER_CONFIG_NAMES]
+async function getAlertmanagerEnvelope(): Promise<AlertmanagerConfigEnvelope> {
+  const res = await monitoringFetch(`/alertmanager/api/v1/alerts`)
+  return (await res.json()) as AlertmanagerConfigEnvelope
 }
 
-export async function getAlertmanagerConfig(name: string): Promise<EtagResult<AlertmanagerConfig>> {
-  const res = await authFetch(`${API_BASE}/alertconfig/${encodeURIComponent(name)}`)
-  return { data: (await res.json()) as AlertmanagerConfig, etag: readETag(res) }
+/** The tenant's single Alertmanager configuration ("default"). */
+export async function getAlertmanagerConfig(): Promise<AlertmanagerConfig> {
+  const envelope = await getAlertmanagerEnvelope()
+  return envelope.alertmanager_config
 }
 
-export async function putAlertmanagerConfig(
-  name: string,
-  config: AlertmanagerConfig,
-  etag?: string,
-): Promise<EtagResult<{ message?: string }>> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" }
-  if (etag) headers["If-Match"] = etag
-  const res = await authFetch(`${API_BASE}/alertconfig/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify(config),
+/**
+ * Replace the tenant Alertmanager config. The endpoint replaces the whole
+ * envelope, so the current `template_files` are read back and posted along
+ * unchanged; platform state stays server-side.
+ */
+export async function putAlertmanagerConfig(config: AlertmanagerConfig): Promise<void> {
+  const current = await getAlertmanagerEnvelope()
+  await monitoringFetch(`/alertmanager/api/v1/alerts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      template_files: current.template_files ?? {},
+      alertmanager_config: config,
+    }),
   })
-  const text = await res.text()
-  let body: { message?: string } = {}
-  try {
-    body = text ? (JSON.parse(text) as { message?: string }) : {}
-  } catch {
-    body = {}
-  }
-  return { data: body, etag: readETag(res) }
 }

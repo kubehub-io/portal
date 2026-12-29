@@ -9,6 +9,7 @@
     "specVersion": "1"
   },
   "monitoringConfig": {
-    "perses": "https://perses.monitoring.kubehub.io"
+    "perses": "https://perses.monitoring.kubehub.io",
+    "apiUrl": ""
   }
 }

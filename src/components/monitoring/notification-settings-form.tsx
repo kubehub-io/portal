@@ -382,8 +382,8 @@ function AddReceiverTypeMenu({
 
 // ── form ─────────────────────────────────────────────────
 
-export function NotificationSettingsForm({ name }: { name: string }) {
-  const query = useAlertmanagerConfig(name)
+export function NotificationSettingsForm() {
+  const query = useAlertmanagerConfig()
 
   if (query.isLoading) {
     return (
@@ -406,23 +406,17 @@ export function NotificationSettingsForm({ name }: { name: string }) {
   return (
     <ConfigEditor
       key={query.dataUpdatedAt}
-      name={name}
-      initial={query.data.data}
-      etag={query.data.etag}
+      initial={query.data}
       onSaved={query.refetch}
     />
   )
 }
 
 function ConfigEditor({
-  name,
   initial,
-  etag,
   onSaved,
 }: {
-  name: string
   initial: AlertmanagerConfig
-  etag?: string
   onSaved: () => void
 }) {
   const save = useSaveAlertmanagerConfig()
@@ -453,11 +447,11 @@ function ConfigEditor({
     }
     setMessage(null)
     save.mutate(
-      { name, config, etag },
+      { config },
       {
-        onSuccess: (result) => {
+        onSuccess: () => {
           setDirty(false)
-          setMessage(result.data?.message ?? "Configuration saved")
+          setMessage("Configuration saved")
           onSaved()
         },
       },
@@ -473,8 +467,7 @@ function ConfigEditor({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="secondary">{name}</Badge>
-        {etag && <span className="text-xs text-muted-foreground">etag {etag}</span>}
+        <Badge variant="secondary">default</Badge>
         {dirty && <span className="text-xs text-yellow-600 dark:text-yellow-500">unsaved changes</span>}
         <div className="ml-auto flex items-center gap-2">
           {(save.isError || message) && (

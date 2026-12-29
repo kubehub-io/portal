@@ -2,139 +2,169 @@ import type { IncomingMessage } from "node:http"
 import { MOCK_ALERTMANAGER_CONFIG, MOCK_ALERTS, MOCK_RULE_NAMESPACES } from "./data.ts"
 import { readBody, sendJson, type Handler } from "./util.ts"
 
-const API_BASE = "/apis/monitoring-v202609"
-
-type RuleGroups = Record<string, unknown>
+type RuleGroups = Array<Record<string, unknown>>
 type AlertConfig = Record<string, unknown>
 
-interface MockMonitoringState {
-  /** namespace -> { name, groups } */
-  rules: RuleGroups
-  etags: Map<string, string>
-  configs: Map<string, AlertConfig>
-  alerts: unknown[]
+interface MockSilence {
+  id: string
+  matchers: Array<{ name: string; value: string; isRegex?: boolean; isEqual?: boolean }>
+  endsAt: string
 }
 
-let revision = 0
+interface MockMonitoringState {
+  /** namespace -> groups */
+  rules: Record<string, RuleGroups>
+  /** tenant template files, preserved across config saves */
+  templateFiles: Record<string, string>
+  config: AlertConfig
+  alerts: Array<Record<string, unknown>>
+  silences: MockSilence[]
+}
 
-function nextETag(): string {
-  revision += 1
-  return `monitoring-etag-${revision}`
+function silenceMatches(silence: MockSilence, alert: Record<string, unknown>): boolean {
+  const labels = (alert.labels ?? {}) as Record<string, string>
+  return silence.matchers.every((matcher) => {
+    const actual = labels[matcher.name] ?? ""
+    if (matcher.isRegex) {
+      try {
+        return new RegExp(`^${matcher.value}$`).test(actual)
+      } catch {
+        return false
+      }
+    }
+    return matcher.isEqual === false ? actual !== matcher.value : actual === matcher.value
+  })
+}
+
+function groupsOf(body: unknown): RuleGroups {
+  const groups = (body as { groups?: unknown })?.groups
+  return Array.isArray(groups) ? (groups as RuleGroups) : []
 }
 
 function createState(): MockMonitoringState {
-  const rules: RuleGroups = {}
+  const rules: Record<string, RuleGroups> = {}
   for (const [namespace, body] of Object.entries(MOCK_RULE_NAMESPACES)) {
-    rules[namespace] = JSON.parse(JSON.stringify(body))
+    rules[namespace] = JSON.parse(JSON.stringify(groupsOf(body)))
   }
   return {
     rules,
-    etags: new Map(),
-    configs: new Map([["default", JSON.parse(JSON.stringify(MOCK_ALERTMANAGER_CONFIG))]]),
+    templateFiles: {},
+    config: JSON.parse(JSON.stringify(MOCK_ALERTMANAGER_CONFIG)),
     alerts: JSON.parse(JSON.stringify(MOCK_ALERTS)),
+    silences: [],
   }
-}
-
-function checkIfMatch(state: MockMonitoringState, key: string, req: IncomingMessage): string | null {
-  const current = state.etags.get(key)
-  const ifMatch = req.headers["if-match"]
-  if (!current) return null
-  if (typeof ifMatch !== "string" || ifMatch !== current) {
-    return "Precondition Failed: the supplied If-Match value does not match the current resource"
-  }
-  return null
 }
 
 export function monitoringHandler(): Handler {
   const state = createState()
 
-  return async (req, res) => {
+  return async (req: IncomingMessage, res) => {
     const method = (req.method ?? "GET").toUpperCase()
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
     const path = url.pathname
 
-    if (!path.startsWith(API_BASE)) {
-      return sendJson(res, 404, { error: "Not found" })
+    if (path === "/alertmanager/api/v2/alerts" && method === "GET") {
+      const now = Date.now()
+      const alerts = state.alerts.map((alert) => {
+        const active = state.silences.filter(
+          (silence) => Date.parse(silence.endsAt) > now && silenceMatches(silence, alert),
+        )
+        if (active.length === 0) return alert
+        return {
+          ...alert,
+          status: {
+            ...((alert.status as Record<string, unknown> | undefined) ?? {}),
+            state: "suppressed",
+            silencedBy: active.map((silence) => silence.id),
+          },
+        }
+      })
+      return sendJson(res, 200, alerts)
     }
 
-    const alertsMatch = path.match(new RegExp(`^${API_BASE}/alerts$`))
-    if (alertsMatch && method === "GET") {
-      return sendJson(res, 200, state.alerts)
+    if (path === "/alertmanager/api/v2/silences" && method === "POST") {
+      const body = JSON.parse((await readBody(req)).toString("utf8")) as {
+        matchers?: MockSilence["matchers"]
+        endsAt?: string
+      }
+      if (!Array.isArray(body.matchers) || body.matchers.length === 0 || !body.endsAt) {
+        return sendJson(res, 400, { status: "error", errorType: "bad_data", error: "matchers and endsAt are required" })
+      }
+      const silence: MockSilence = {
+        id: `mock-silence-${state.silences.length + 1}`,
+        matchers: body.matchers,
+        endsAt: body.endsAt,
+      }
+      state.silences.push(silence)
+      return sendJson(res, 200, { silenceID: silence.id })
     }
 
-    if (path === `${API_BASE}/rules` && method === "GET") {
-      const namespaces = Object.entries(state.rules).map(([namespace, body]) => ({
-        namespace,
-        groups: (body as { groups?: unknown[] }).groups ?? [],
-      }))
-      return sendJson(res, 200, namespaces)
+    if (path === "/prometheus/config/v1/rules" && method === "GET") {
+      return sendJson(res, 200, state.rules)
     }
 
-    const rulesMatch = path.match(new RegExp(`^${API_BASE}/rules/([^/]+)$`))
+    const rulesMatch = path.match(/^\/prometheus\/config\/v1\/rules\/([^/]+)$/)
     if (rulesMatch) {
       const namespace = decodeURIComponent(rulesMatch[1])
-      const key = `rules/${namespace}`
 
       if (method === "GET") {
-        const body = state.rules[namespace]
-        if (!body) return sendJson(res, 404, { error: `Rules for namespace ${namespace} not found` })
-        res.setHeader("ETag", state.etags.get(key) ?? nextETag())
-        return sendJson(res, 200, body)
+        const groups = state.rules[namespace]
+        if (!groups) return sendJson(res, 404, { error: `Rules for namespace ${namespace} not found` })
+        return sendJson(res, 200, { [namespace]: groups })
       }
 
-      if (method === "PUT") {
-        const conflict = checkIfMatch(state, key, req)
-        if (conflict) return sendJson(res, 412, { error: conflict })
-        const body = JSON.parse((await readBody(req)).toString("utf8")) as { groups?: unknown[] }
-        if (!body || typeof body !== "object") {
-          return sendJson(res, 400, { error: "Invalid request body" })
+      if (method === "POST") {
+        if (namespace === "kubehub") {
+          return sendJson(res, 403, { error: `Namespace ${namespace} is read-only` })
         }
-        const created = !state.rules[namespace]
-        const stored = { name: namespace, groups: body.groups ?? [] }
-        state.rules[namespace] = stored
-        const etag = nextETag()
-        state.etags.set(key, etag)
-        res.setHeader("ETag", etag)
-        return sendJson(res, 200, { message: `${created ? "Created" : "Updated"} rules for namespace ${namespace}` })
+        const body = JSON.parse((await readBody(req)).toString("utf8")) as unknown
+        if (!Array.isArray(body)) {
+          return sendJson(res, 400, { error: "Invalid request body: expected an array of rule groups" })
+        }
+        state.rules[namespace] = body as RuleGroups
+        res.writeHead(202)
+        return res.end()
       }
 
       if (method === "DELETE") {
-        const conflict = checkIfMatch(state, key, req)
-        if (conflict) return sendJson(res, 412, { error: conflict })
+        if (namespace === "kubehub") {
+          return sendJson(res, 403, { error: `Namespace ${namespace} is read-only` })
+        }
         if (!state.rules[namespace]) {
           return sendJson(res, 404, { error: `Rules for namespace ${namespace} not found` })
         }
         delete state.rules[namespace]
-        state.etags.delete(key)
         res.writeHead(204)
         return res.end()
       }
     }
 
-    const configMatch = path.match(new RegExp(`^${API_BASE}/alertconfig/([^/]+)$`))
-    if (configMatch) {
-      const name = decodeURIComponent(configMatch[1])
-      const key = `alertconfig/${name}`
-
+    if (path === "/alertmanager/api/v1/alerts") {
       if (method === "GET") {
-        const config = state.configs.get(name)
-        if (!config) return sendJson(res, 404, { error: `Alertmanager config ${name} not found` })
-        res.setHeader("ETag", state.etags.get(key) ?? nextETag())
-        return sendJson(res, 200, config)
+        return sendJson(res, 200, {
+          template_files: state.templateFiles,
+          alertmanager_config: state.config,
+          telegram_linked: false,
+          slack_installed: false,
+        })
       }
 
-      if (method === "PUT") {
-        const conflict = checkIfMatch(state, key, req)
-        if (conflict) return sendJson(res, 412, { error: conflict })
-        const body = JSON.parse((await readBody(req)).toString("utf8")) as AlertConfig
-        if (!body?.route) {
-          return sendJson(res, 400, { error: "Invalid request body: route is required" })
+      if (method === "POST") {
+        const body = JSON.parse((await readBody(req)).toString("utf8")) as {
+          template_files?: Record<string, string>
+          alertmanager_config?: AlertConfig
         }
-        state.configs.set(name, body)
-        const etag = nextETag()
-        state.etags.set(key, etag)
-        res.setHeader("ETag", etag)
-        return sendJson(res, 200, { message: `Updated alertmanager config ${name}` })
+        if (!body?.alertmanager_config?.route) {
+          return sendJson(res, 400, { error: "Invalid request body: alertmanager_config.route is required" })
+        }
+        if (body.template_files) state.templateFiles = body.template_files
+        state.config = body.alertmanager_config
+        return sendJson(res, 201, {})
+      }
+
+      if (method === "DELETE") {
+        state.config = {}
+        return sendJson(res, 200, {})
       }
     }
 

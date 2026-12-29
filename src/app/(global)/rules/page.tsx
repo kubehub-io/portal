@@ -47,7 +47,7 @@ function NamespaceList({ onSelect }: { onSelect: (namespace: string) => void }) 
     )
   }, [name, save, onSelect])
 
-  const namespaces = query.data?.data ?? []
+  const namespaces = query.data ?? []
 
   if (query.isError) {
     return (

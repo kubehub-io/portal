@@ -63,6 +63,15 @@ export async function authFetch(path: string, options: RequestInit = {}): Promis
   return fetchWithAuth(joinUrl(apiUrl, path), options, false)
 }
 
+/**
+ * Authenticated request against an explicit base URL (absolute origin/path or
+ * "" for same-origin), with the same bearer token and refresh handling. For
+ * services that do not live behind the control-plane apiUrl.
+ */
+export async function authFetchAt(base: string, path: string, options: RequestInit = {}): Promise<Response> {
+  return fetchWithAuth(joinUrl(base, path), options, false)
+}
+
 export async function asItemList<T>(res: Response): Promise<T[]> {
   const data = (await res.json()) as T[] | { items?: T[] }
   return Array.isArray(data) ? data : (data.items ?? [])

@@ -345,8 +345,7 @@ export function RulesEditor({ namespace, onDeleted }: { namespace: string; onDel
     <NamespaceEditor
       key={query.dataUpdatedAt}
       namespace={namespace}
-      initial={query.data.data}
-      etag={query.data.etag}
+      initial={query.data}
       onReloaded={query.refetch}
       onDeleted={onDeleted}
     />
@@ -356,13 +355,11 @@ export function RulesEditor({ namespace, onDeleted }: { namespace: string; onDel
 function NamespaceEditor({
   namespace,
   initial,
-  etag,
   onReloaded,
   onDeleted,
 }: {
   namespace: string
   initial: CreateRuleRequest
-  etag?: string
   onReloaded: () => void
   onDeleted?: () => void
 }) {
@@ -390,11 +387,11 @@ function NamespaceEditor({
     }
     setMessage(null)
     save.mutate(
-      { namespace, rules: request, etag },
+      { namespace, rules: request },
       {
-        onSuccess: (result) => {
+        onSuccess: () => {
           setDirty(false)
-          setMessage(result.data?.message ?? "Rules saved")
+          setMessage("Rules saved")
           onReloaded()
         },
       },
@@ -409,7 +406,7 @@ function NamespaceEditor({
 
   const handleDelete = () => {
     remove.mutate(
-      { namespace, etag },
+      { namespace },
       {
         onSuccess: () => {
           setConfirmDelete(false)
@@ -429,7 +426,6 @@ function NamespaceEditor({
         <span className="text-xs text-muted-foreground">
           {groups.length} group{groups.length === 1 ? "" : "s"}, {ruleCount} rule{ruleCount === 1 ? "" : "s"}
         </span>
-        {etag && <span className="text-xs text-muted-foreground">etag {etag}</span>}
         {dirty && <span className="text-xs text-yellow-600 dark:text-yellow-500">unsaved changes</span>}
         <div className="ml-auto flex items-center gap-2">
           {(message || save.isError) && (

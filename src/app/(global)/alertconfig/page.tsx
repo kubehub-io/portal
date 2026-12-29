@@ -5,13 +5,13 @@ import { useAlertmanagerConfig } from "@/hooks/use-monitoring"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
-import { listAlertmanagerConfigNames, type AlertmanagerConfigName } from "@/lib/api/monitoring"
 import { receiverTypeLabel, receiverTypes } from "@/lib/monitoring/alertmanager"
 import { ChevronRight, Loader2 } from "lucide-react"
 
-function ConfigRow({ name }: { name: AlertmanagerConfigName }) {
-  const query = useAlertmanagerConfig(name)
-  const receivers = query.data?.data.receivers ?? []
+function ConfigRow() {
+  const query = useAlertmanagerConfig()
+  const name = "default"
+  const receivers = query.data?.receivers ?? []
   const types = Array.from(new Set(receivers.flatMap((r) => receiverTypes(r))))
 
   return (
@@ -62,8 +62,6 @@ function ConfigRow({ name }: { name: AlertmanagerConfigName }) {
 }
 
 export default function AlertConfigListPage() {
-  const names = listAlertmanagerConfigNames()
-
   return (
     <div className="space-y-6">
       <div>
@@ -83,15 +81,13 @@ export default function AlertConfigListPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {names.map((name) => (
-              <ConfigRow key={name} name={name} />
-            ))}
+            <ConfigRow />
           </TableBody>
         </Table>
       </div>
 
       <p className="text-xs text-muted-foreground">
-        The monitoring API models configurations as a collection but only exposes the well-known{" "}
+        The monitoring API exposes a single tenant configuration, the well-known{" "}
         <code className="rounded bg-muted px-1">default</code> configuration.
       </p>
     </div>
