@@ -16,7 +16,7 @@ export const RECEIVER_TYPES: { id: ReceiverType; label: string; description: str
   {
     id: "telegram",
     label: "Telegram",
-    description: "Send alerts to a Telegram chat through a bot",
+    description: "Send alerts to a linked private Telegram chat",
   },
   {
     id: "email",
@@ -126,6 +126,13 @@ function isEmptyValue(value: unknown): boolean {
   return value === undefined || value === null || value === ""
 }
 
+/** Linked entries come back with a numeric chat_id; numeric strings are accepted too. */
+function isValidChatId(value: unknown): boolean {
+  if (typeof value === "number") return Number.isInteger(value)
+  if (typeof value === "string" && value.trim() !== "") return /^-?\d+$/.test(value.trim())
+  return false
+}
+
 function compact<T extends Record<string, unknown>>(config: T): T {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(config)) {
@@ -145,7 +152,12 @@ export function sanitizeConfig(config: AlertmanagerConfig): AlertmanagerConfig {
         const key = RECEIVER_CONFIG_KEY[type.id]
         const configs = getReceiverConfigs<Record<string, unknown>>(receiver, type.id)
         if (configs.length > 0) {
-          next[key] = configs.map(compact) as never
+          next[key] = configs.map((config) => {
+            const cleaned = compact(config)
+            // The bot is configured server-side; a token must never be sent.
+            if (type.id === "telegram") delete cleaned.bot_token
+            return cleaned
+          }) as never
         } else {
           delete next[key]
         }
@@ -196,11 +208,10 @@ export function validateConfig(config: AlertmanagerConfig): ConfigErrors {
             }
             break
           case "telegram":
-            if (!entry.bot_token) {
-              errors[`${base}.bot_token`] = "Bot token is required"
-            }
-            if (typeof entry.chat_id !== "number" || !Number.isInteger(entry.chat_id)) {
-              errors[`${base}.chat_id`] = "Chat ID is required"
+            // Telegram is linked server-side (see the Telegram section); a
+            // manually added empty entry has no chat_id and must not save.
+            if (!isValidChatId(entry.chat_id)) {
+              errors[`${base}.chat_id`] = "Telegram is not linked — link Telegram to finish setup"
             }
             break
           case "email": {

@@ -1,15 +1,43 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/lib/api/http", () => ({
+  authFetch: vi.fn(),
+  readETag: (res: Response) => res.headers?.get("ETag") ?? undefined,
+}))
+
+import { authFetch } from "@/lib/api/http"
 import {
   alertEntity,
   alertName,
   alertState,
   countBySeverity,
+  createTelegramLink,
+  createTelegramUnlink,
   formatAlertAge,
   getAlertSeverity,
+  getAlertmanagerEnvelope,
+  getTelegramLinked,
   highestSeverity,
   isAlertActive,
+  listAlerts,
   type Alert,
 } from "@/lib/api/monitoring"
+
+const authFetchMock = vi.mocked(authFetch)
+
+function jsonResponse(body: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+    headers: { get: () => null },
+  } as unknown as Response
+}
+
+beforeEach(() => {
+  authFetchMock.mockReset()
+})
 
 function alert(severity?: string, extra: Partial<Alert> = {}): Alert {
   return {
@@ -167,5 +195,61 @@ describe("alertEntity", () => {
 
   it("is undefined without labels", () => {
     expect(alertEntity({})).toBeUndefined()
+  })
+})
+
+describe("telegram linking", () => {
+  it("creates a link with a POST and no body", async () => {
+    const link = {
+      code: "0123456789abcdef0123456789abcdef",
+      expires_at: "2026-09-27T18:00:00Z",
+      bot_username: "kubehub_mock_bot",
+      deep_link: "https://t.me/kubehub_mock_bot?start=0123456789abcdef0123456789abcdef",
+    }
+    authFetchMock.mockResolvedValue(jsonResponse(link))
+
+    await expect(createTelegramLink()).resolves.toEqual(link)
+    expect(authFetchMock).toHaveBeenCalledWith("/apis/monitoring-v202609/integrations/telegram/link", {
+      method: "POST",
+    })
+    const init = authFetchMock.mock.calls[0][1] as RequestInit
+    expect(init.body).toBeUndefined()
+  })
+
+  it("unlinks with a POST and no body", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ message: "ok" }))
+
+    await expect(createTelegramUnlink()).resolves.toBeUndefined()
+    expect(authFetchMock).toHaveBeenCalledWith("/apis/monitoring-v202609/integrations/telegram/unlink", {
+      method: "POST",
+    })
+    const init = authFetchMock.mock.calls[0][1] as RequestInit
+    expect(init.body).toBeUndefined()
+  })
+
+  it("reads telegram_linked from the alerts envelope", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ alerts: [nodeDown], telegram_linked: true }))
+    await expect(getTelegramLinked()).resolves.toBe(true)
+
+    authFetchMock.mockResolvedValue(jsonResponse({ alerts: [], telegram_linked: false }))
+    await expect(getTelegramLinked()).resolves.toBe(false)
+  })
+
+  it("exposes the envelope and keeps listAlerts returning the alerts", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ alerts: [nodeDown], telegram_linked: true }))
+
+    const envelope = await getAlertmanagerEnvelope()
+    expect(envelope.telegram_linked).toBe(true)
+    expect(envelope.alerts).toEqual([nodeDown])
+
+    authFetchMock.mockResolvedValue(jsonResponse({ alerts: [nodeDown], telegram_linked: true }))
+    await expect(listAlerts()).resolves.toEqual([nodeDown])
+  })
+
+  it("treats a bare alerts array as not linked", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse([nodeDown]))
+    await expect(getTelegramLinked()).resolves.toBe(false)
+    authFetchMock.mockResolvedValue(jsonResponse([nodeDown]))
+    await expect(listAlerts()).resolves.toEqual([nodeDown])
   })
 })

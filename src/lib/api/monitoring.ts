@@ -159,11 +159,36 @@ function buildAlertQuery(params?: AlertsQuery): string {
   return qs ? `?${qs}` : ""
 }
 
-export async function listAlerts(params?: AlertsQuery): Promise<Alert[]> {
+/**
+ * Envelope returned by `GET /alerts`. As well as the alerts it carries tenant
+ * level flags such as whether Telegram has been linked. Older deployments
+ * return a bare array instead; both shapes are normalised here.
+ */
+export interface AlertsEnvelope {
+  alerts: Alert[]
+  telegram_linked?: boolean
+  [key: string]: unknown
+}
+
+export async function getAlertmanagerEnvelope(params?: AlertsQuery): Promise<AlertsEnvelope> {
   // This endpoint is polled, so it must never be served from the HTTP cache.
   const res = await authFetch(`${API_BASE}/alerts${buildAlertQuery(params)}`, { cache: "no-store" })
-  const data = (await res.json()) as Alert[] | { alerts?: Alert[] }
-  return Array.isArray(data) ? data : (data.alerts ?? [])
+  const data = (await res.json()) as Alert[] | { alerts?: Alert[]; telegram_linked?: boolean }
+  if (Array.isArray(data)) {
+    return { alerts: data }
+  }
+  return { alerts: data.alerts ?? [], telegram_linked: data.telegram_linked }
+}
+
+export async function listAlerts(params?: AlertsQuery): Promise<Alert[]> {
+  const envelope = await getAlertmanagerEnvelope(params)
+  return envelope.alerts
+}
+
+/** Whether this tenant has a Telegram chat linked for alerts. */
+export async function getTelegramLinked(): Promise<boolean> {
+  const envelope = await getAlertmanagerEnvelope()
+  return envelope.telegram_linked === true
 }
 
 // ── Rules ────────────────────────────────────────────────
@@ -256,10 +281,19 @@ export type AlertmanagerConfigName = (typeof ALERTMANAGER_CONFIG_NAMES)[number]
 export const DEFAULT_ALERTMANAGER_CONFIG: AlertmanagerConfigName = "default"
 
 export interface TelegramConfig {
-  bot_token?: string
-  chat_id?: number
+  // The bot itself is configured server-side, so there is no bot_token to
+  // send or receive. Linked entries come back with a numeric chat_id.
+  chat_id?: number | string
   disable_notifications?: boolean
   send_resolved?: boolean
+}
+
+/** Response from `POST /integrations/telegram/link`. */
+export interface TelegramLink {
+  code: string
+  expires_at: string
+  bot_username?: string
+  deep_link?: string
 }
 
 export interface EmailConfig {
@@ -330,4 +364,28 @@ export async function putAlertmanagerConfig(
     body = {}
   }
   return { data: body, etag: readETag(res) }
+}
+
+// ── Telegram linking ───────────────────────────────────────
+
+/**
+ * Mint a fresh linking code for this tenant. No body is sent: the tenant is
+ * taken from the JWT server-side. Each call overwrites any pending code.
+ * `bot_username`/`deep_link` are only present when the deployment has the
+ * Telegram bot configured.
+ */
+export async function createTelegramLink(): Promise<TelegramLink> {
+  const res = await authFetch(`${API_BASE}/integrations/telegram/link`, { method: "POST" })
+  return (await res.json()) as TelegramLink
+}
+
+/**
+ * Unlink this tenant's Telegram chat.
+ *
+ * NOTE: the backend contract for unlinking is assumed (POST, no body,
+ * tenant from JWT, idempotent). It is isolated in this one function so the
+ * method/path can be corrected in a single place when the backend confirms.
+ */
+export async function createTelegramUnlink(): Promise<void> {
+  await authFetch(`${API_BASE}/integrations/telegram/unlink`, { method: "POST" })
 }

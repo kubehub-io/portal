@@ -396,7 +396,6 @@ export const MOCK_ALERTMANAGER_CONFIG = {
       name: "telegram-digest",
       telegram_configs: [
         {
-          bot_token: "123456789:AAmocktokenmocktokenmocktoken",
           chat_id: -1001234567890,
           disable_notifications: false,
           send_resolved: true,
