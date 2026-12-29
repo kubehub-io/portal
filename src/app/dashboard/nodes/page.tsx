@@ -291,25 +291,31 @@ function NodesContent() {
     const cpNodes: ControlPlaneNode[] = cpQuery.error ? [] : (cpQuery.data ?? [])
     const k8sNodes: K8sResource[] = k8sQuery.error ? [] : (k8sQuery.data ?? [])
 
-    const cpNames = new Set(cpNodes.map((n) => n.metadata.name))
-    const k8sNames = new Set(k8sNodes.map((n) => n.metadata.name))
+    // The control plane registers nodes under the raw OS hostname, while the
+    // kubelet canonicalizes its node name (trimmed, lower-cased). Compare
+    // canonical names so a hostname such as "Node-02" still merges with the
+    // Kubernetes node "node-02" instead of splitting into a disconnected
+    // control-plane row and an unexpected Kubernetes-only row.
+    const canonicalName = (name: string) => name.trim().toLowerCase()
+    const cpByCanonicalName = new Map(cpNodes.map((n) => [canonicalName(n.metadata.name), n]))
+    const k8sByCanonicalName = new Map(k8sNodes.map((n) => [canonicalName(n.metadata.name), n]))
 
     const merged: MergedNode[] = []
 
     for (const cpNode of cpNodes) {
       const name = cpNode.metadata.name
-      const inK8s = k8sNames.has(name)
+      const k8sNode = k8sByCanonicalName.get(canonicalName(name))
       merged.push({
         name,
-        annotations: inK8s ? [] : ["disconnected"],
+        annotations: k8sNode ? [] : ["disconnected"],
         cp: cpNode,
-        k8s: inK8s ? (k8sNodes.find((n) => n.metadata.name === name) ?? undefined) : undefined,
+        k8s: k8sNode,
       })
     }
 
     for (const k8sNode of k8sNodes) {
       const name = k8sNode.metadata.name
-      if (!cpNames.has(name)) {
+      if (!cpByCanonicalName.has(canonicalName(name))) {
         merged.push({
           name,
           annotations: ["unexpected"],
@@ -557,10 +563,11 @@ function NodesContent() {
     },
   ]
 
+  // Keep `annotations` intact: the annotations column render reads the
+  // MergedNode string array to show Unexpected/Disconnected badges.
   const tableData = mergedNodes.map((n) => ({
     ...n,
     status: "",
-    annotations: "",
   })) as unknown as Record<string, unknown>[]
 
   const joinCommand = `ARCH="$(uname -m | sed 's/aarch64/arm64/')"
