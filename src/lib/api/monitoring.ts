@@ -379,13 +379,18 @@ export async function createTelegramLink(): Promise<TelegramLink> {
   return (await res.json()) as TelegramLink
 }
 
+/** Response from `POST /integrations/telegram/unlink` (idempotent). */
+export interface TelegramUnlinkResponse {
+  telegram_linked: boolean
+}
+
 /**
- * Unlink this tenant's Telegram chat.
- *
- * NOTE: the backend contract for unlinking is assumed (POST, no body,
- * tenant from JWT, idempotent). It is isolated in this one function so the
- * method/path can be corrected in a single place when the backend confirms.
+ * Unlink this tenant's Telegram chat. No body is sent: the tenant is taken
+ * from the JWT server-side. Clears the linked chat and any pending code;
+ * safe to call when not linked. Callers should refetch status afterwards
+ * rather than trusting this response alone.
  */
-export async function createTelegramUnlink(): Promise<void> {
-  await authFetch(`${API_BASE}/integrations/telegram/unlink`, { method: "POST" })
+export async function createTelegramUnlink(): Promise<TelegramUnlinkResponse> {
+  const res = await authFetch(`${API_BASE}/integrations/telegram/unlink`, { method: "POST" })
+  return (await res.json()) as TelegramUnlinkResponse
 }

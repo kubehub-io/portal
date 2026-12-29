@@ -177,7 +177,7 @@ describe("TelegramLinkDialog", () => {
 describe("NotificationSettingsForm telegram unlink", () => {
   it("confirms before unlinking a linked telegram chat", async () => {
     getLinkedMock.mockResolvedValue(true)
-    createUnlinkMock.mockResolvedValue(undefined)
+    createUnlinkMock.mockResolvedValue({ telegram_linked: false })
     getConfigMock.mockResolvedValue({
       data: {
         route: { receiver: "teams" },
@@ -193,10 +193,35 @@ describe("NotificationSettingsForm telegram unlink", () => {
     const dialog = await screen.findByText("Stop sending alerts to this Telegram chat?")
     expect(dialog).toBeInTheDocument()
     const dialogEl = screen.getByRole("dialog")
+    expect(
+      within(dialogEl).getByText(/send \/stop to the bot in Telegram anytime to stop alerts immediately/i),
+    ).toBeInTheDocument()
     expect(createUnlinkMock).not.toHaveBeenCalled()
 
     fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
 
     await waitFor(() => expect(createUnlinkMock).toHaveBeenCalledTimes(1))
+  })
+
+  it("shows generic unlink error copy without leaking the server message", async () => {
+    getLinkedMock.mockResolvedValue(true)
+    createUnlinkMock.mockRejectedValue(new Error("internal error"))
+    getConfigMock.mockResolvedValue({
+      data: {
+        route: { receiver: "teams" },
+        receivers: [{ name: "teams", msteams_configs: [{ webhook_url: "https://x.io/hook" }] }],
+      },
+      etag: "etag-1",
+    })
+    render(<NotificationSettingsForm name="default" />, { wrapper })
+
+    fireEvent.click(await screen.findByRole("button", { name: /^unlink$/i }))
+    const dialogEl = screen.getByRole("dialog")
+    fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
+
+    expect(
+      await screen.findByText(/couldn.t unlink telegram\. please try again\./i),
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain("internal error")
   })
 })

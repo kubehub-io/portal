@@ -216,10 +216,10 @@ describe("telegram linking", () => {
     expect(init.body).toBeUndefined()
   })
 
-  it("unlinks with a POST and no body", async () => {
-    authFetchMock.mockResolvedValue(jsonResponse({ message: "ok" }))
+  it("unlinks with a POST and no body and returns telegram_linked false", async () => {
+    authFetchMock.mockResolvedValue(jsonResponse({ telegram_linked: false }))
 
-    await expect(createTelegramUnlink()).resolves.toBeUndefined()
+    await expect(createTelegramUnlink()).resolves.toEqual({ telegram_linked: false })
     expect(authFetchMock).toHaveBeenCalledWith("/apis/monitoring-v202609/integrations/telegram/unlink", {
       method: "POST",
     })

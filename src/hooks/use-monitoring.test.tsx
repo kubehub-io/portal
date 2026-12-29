@@ -190,7 +190,7 @@ describe("telegram link mutations", () => {
   })
 
   it("unlinks and invalidates alertconfig and telegram-linked", async () => {
-    createTelegramUnlinkMock.mockResolvedValue(undefined)
+    createTelegramUnlinkMock.mockResolvedValue({ telegram_linked: false })
     const invalidate = vi.fn()
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },

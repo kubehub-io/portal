@@ -519,6 +519,8 @@ function ConfigEditor({
             <p className="mt-1 text-xs text-muted-foreground">
               Link your private Telegram chat to receive alerts there. Group chats aren&apos;t
               supported — the bot confirms in your private chat once linked.
+              {telegramLinked &&
+                " You can also send /stop to the bot in Telegram anytime to stop alerts immediately."}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -664,7 +666,8 @@ function ConfigEditor({
             <DialogTitle>Stop sending alerts to this Telegram chat?</DialogTitle>
             <DialogDescription>
               This unlinks your private Telegram chat from alerts. You can link Telegram again at
-              any time.
+              any time. You can also send /stop to the bot in Telegram anytime to stop alerts
+              immediately.
             </DialogDescription>
           </DialogHeader>
           {unlinkTelegram.isError && (

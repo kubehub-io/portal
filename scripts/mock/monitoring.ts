@@ -127,7 +127,7 @@ export function monitoringHandler(): Handler {
 
     if (path === `${API_BASE}/integrations/telegram/unlink` && method === "POST") {
       clearTelegramLink(state)
-      return sendJson(res, 200, { message: "Telegram unlinked" })
+      return sendJson(res, 200, { telegram_linked: false })
     }
 
     if (path === `${API_BASE}/rules` && method === "GET") {
