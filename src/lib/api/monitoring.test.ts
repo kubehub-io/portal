@@ -207,7 +207,7 @@ describe("monitoring API client", () => {
     )
   })
 
-  it("maps the ruler namespace map and drops the system namespace", async () => {
+  it("maps the ruler namespace map and marks the system namespace read-only", async () => {
     authFetchAtMock.mockResolvedValue(
       jsonResponse({
         kubehub: [{ name: "system", rules: [] }],
@@ -216,6 +216,7 @@ describe("monitoring API client", () => {
     )
 
     await expect(listRuleNamespaces()).resolves.toEqual([
+      { namespace: "kubehub", groups: [{ name: "system", rules: [] }], readOnly: true },
       { namespace: "platform", groups: [{ name: "g1", rules: [{ alert: "A", expr: "up == 0" }] }] },
     ])
     expect(authFetchAtMock).toHaveBeenCalledWith(
@@ -223,6 +224,36 @@ describe("monitoring API client", () => {
       "/prometheus/config/v1/rules",
       {},
     )
+  })
+
+  it("lists the kubehub-only payload as a read-only namespace with its alerts visible", async () => {
+    authFetchAtMock.mockResolvedValue(
+      jsonResponse({
+        kubehub: [
+          {
+            name: "PersistentVolume-alerts",
+            interval: "1m",
+            rules: [{ alert: "PVCUsageHigh", expr: "kubelet_volume_stats_used_bytes > 0" }],
+          },
+          {
+            name: "node-alerts",
+            interval: "1m",
+            rules: [{ alert: "NodeDown", expr: "up == 0" }],
+          },
+        ],
+      }),
+    )
+
+    const result = await listRuleNamespaces()
+
+    expect(result).toHaveLength(1)
+    expect(result[0].namespace).toBe("kubehub")
+    expect(result[0].readOnly).toBe(true)
+    expect(result[0].groups).toHaveLength(2)
+    const alerts = result[0].groups.flatMap((group) => (group.rules ?? []).map((rule) => rule.alert))
+    expect(alerts).toEqual(["PVCUsageHigh", "NodeDown"])
+    const ruleCount = result[0].groups.reduce((total, group) => total + (group.rules?.length ?? 0), 0)
+    expect(ruleCount).toBe(2)
   })
 
   it("unwraps the single-key rules map", async () => {

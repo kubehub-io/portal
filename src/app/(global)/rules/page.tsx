@@ -19,7 +19,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { isValidNamespace, namespaceSummary } from "@/lib/monitoring/rules"
-import { ChevronRight, Loader2, Pencil, Plus } from "lucide-react"
+import { SYSTEM_RULE_NAMESPACE } from "@/lib/api/monitoring"
+import { ChevronRight, Eye, Loader2, Pencil, Plus } from "lucide-react"
 
 function rulesHref(namespace: string): string {
   return `/rules?namespace=${encodeURIComponent(namespace)}`
@@ -101,9 +102,20 @@ function NamespaceList({ onSelect }: { onSelect: (namespace: string) => void }) 
               ) : (
                 namespaces.map((entry) => {
                   const summary = namespaceSummary(entry)
+                  const readOnly = entry.readOnly === true || entry.namespace === SYSTEM_RULE_NAMESPACE
                   return (
                     <TableRow key={entry.namespace}>
-                      <TableCell className="font-medium">{entry.namespace}</TableCell>
+                      <TableCell className="font-medium">
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          {entry.namespace}
+                          {readOnly && (
+                            <Badge variant="secondary">
+                              <Eye className="h-3 w-3" />
+                              System · Read-only
+                            </Badge>
+                          )}
+                        </span>
+                      </TableCell>
                       <TableCell>{summary.groups}</TableCell>
                       <TableCell>{summary.rules}</TableCell>
                       <TableCell>
@@ -121,8 +133,12 @@ function NamespaceList({ onSelect }: { onSelect: (namespace: string) => void }) 
                       </TableCell>
                       <TableCell className="text-right">
                         <Button variant="ghost" size="icon" className="h-7 w-7" asChild>
-                          <Link href={rulesHref(entry.namespace)} title={`Edit ${entry.namespace}`}>
-                            <ChevronRight className="h-3.5 w-3.5" />
+                          <Link
+                            href={rulesHref(entry.namespace)}
+                            title={readOnly ? `View ${entry.namespace}` : `Edit ${entry.namespace}`}
+                            aria-label={readOnly ? `View ${entry.namespace}` : `Edit ${entry.namespace}`}
+                          >
+                            {readOnly ? <Eye className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                           </Link>
                         </Button>
                       </TableCell>
@@ -181,6 +197,7 @@ function RulesPageContent() {
   const namespace = searchParams.get("namespace")
 
   if (namespace) {
+    const readOnly = namespace === SYSTEM_RULE_NAMESPACE
     return (
       <div className="space-y-6">
         <div>
@@ -190,12 +207,21 @@ function RulesPageContent() {
           </Link>
           <div className="flex items-center gap-2">
             <h2 className="text-2xl font-bold tracking-tight">{namespace}</h2>
-            <Badge variant="secondary">
-              <Pencil className="h-3 w-3" />
-              editing
-            </Badge>
+            {readOnly ? (
+              <Badge variant="secondary">
+                <Eye className="h-3 w-3" />
+                System · Read-only
+              </Badge>
+            ) : (
+              <Badge variant="secondary">
+                <Pencil className="h-3 w-3" />
+                editing
+              </Badge>
+            )}
           </div>
-          <p className="text-muted-foreground">Rule groups evaluated for this namespace</p>
+          <p className="text-muted-foreground">
+            {readOnly ? "Read-only system rule groups evaluated for this namespace" : "Rule groups evaluated for this namespace"}
+          </p>
         </div>
         <RulesEditor
           namespace={namespace}

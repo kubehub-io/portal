@@ -269,19 +269,24 @@ export interface CreateRuleRequest {
 export interface NamespaceRules {
   namespace: string
   groups: RuleGroup[]
+  /** True only for the read-only system namespace (kubehub). */
+  readOnly?: boolean
 }
 
 /**
- * List rule namespaces. The ruler API returns a namespace -> groups map and
- * includes the read-only system namespace, which is filtered out here so the
- * editable UI never offers it.
+ * List rule namespaces. The ruler API returns a namespace -> groups map. The
+ * read-only system namespace is included and marked `readOnly` so the UI can
+ * display it without offering editing.
  */
 export async function listRuleNamespaces(): Promise<NamespaceRules[]> {
   const res = await monitoringFetch(`/prometheus/config/v1/rules`)
   const data = (await res.json()) as Record<string, RuleGroup[]>
   return Object.entries(data ?? {})
-    .filter(([namespace]) => namespace !== SYSTEM_RULE_NAMESPACE)
-    .map(([namespace, groups]) => ({ namespace, groups }))
+    .map(([namespace, groups]) => ({
+      namespace,
+      groups,
+      ...(namespace === SYSTEM_RULE_NAMESPACE ? { readOnly: true } : {}),
+    }))
     .sort((a, b) => a.namespace.localeCompare(b.namespace))
 }
 
