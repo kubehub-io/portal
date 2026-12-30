@@ -11,6 +11,7 @@
     "specVersion": "1"
   },
   "monitoringConfig": {
-    "perses": "https://localhost:3004"
+    "perses": "https://localhost:3004",
+    "apiUrl": "http://localhost:3002"
   }
 }

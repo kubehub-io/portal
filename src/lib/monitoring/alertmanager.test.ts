@@ -143,19 +143,35 @@ describe("validateConfig", () => {
     expect(validateConfig(config)["receivers.0.msteams.0.webhook_url"]).toBeTruthy()
   })
 
-  it("requires a telegram bot token and chat id", () => {
+  it("rejects an empty telegram entry with no linked chat id and no bot token requirement", () => {
     const config = sanitizeConfig({ route: {}, receivers: [{ name: "t", telegram_configs: [{}] }] })
     const errors = validateConfig(config)
-    expect(errors["receivers.0.telegram.0.bot_token"]).toBeTruthy()
     expect(errors["receivers.0.telegram.0.chat_id"]).toBeTruthy()
+    expect(errors["receivers.0.telegram.0.bot_token"]).toBeUndefined()
   })
 
-  it("accepts a telegram config with a negative chat id", () => {
+  it("accepts a linked telegram config with a numeric chat id and no token", () => {
     const config = sanitizeConfig({
       route: {},
-      receivers: [{ name: "t", telegram_configs: [{ bot_token: "abc", chat_id: -1001234 }] }],
+      receivers: [{ name: "t", telegram_configs: [{ chat_id: -1001234 }] }],
     })
     expect(validateConfig(config)).toEqual({})
+  })
+
+  it("accepts a telegram config with a numeric string chat id", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "t", telegram_configs: [{ chat_id: "123456789" }] }],
+    })
+    expect(validateConfig(config)).toEqual({})
+  })
+
+  it("strips a telegram bot token when sanitizing", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "t", telegram_configs: [{ bot_token: "abc", chat_id: 123 }] }] as unknown as AlertmanagerConfig["receivers"],
+    })
+    expect(config.receivers?.[0].telegram_configs).toEqual([{ chat_id: 123 }])
   })
 
   it("rejects an invalid email address", () => {

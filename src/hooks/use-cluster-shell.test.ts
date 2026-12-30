@@ -169,7 +169,7 @@ describe("useClusterShell sandbox lifecycle", () => {
     expect(container.env).toEqual(expect.arrayContaining([
       { name: "HOME", value: "/home/alice" },
       { name: "PATH", value: "/home/alice/.local/bin:/home/alice/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" },
-      { name: "PS1", value: "alice@sandbox:\\w# " },
+      { name: "PS1", value: "\\u@sandbox:\\w\\$ " },
     ]))
     expect(container.volumeMounts).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "workspace", mountPath: "/home/alice" }),

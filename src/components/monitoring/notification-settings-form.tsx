@@ -13,7 +13,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useAlertmanagerConfig, useSaveAlertmanagerConfig } from "@/hooks/use-monitoring"
+import {
+  useAlertmanagerConfig,
+  useSaveAlertmanagerConfig,
+  useTelegramLinked,
+  useUnlinkTelegram,
+} from "@/hooks/use-monitoring"
+import { TelegramLinkDialog } from "@/components/monitoring/telegram-link-dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   DEFAULT_ROUTE,
   RECEIVER_TYPES,
@@ -141,40 +155,31 @@ function MSTeamsLayout({ value, onChange, errors, errorBase }: EntryProps) {
 }
 
 function TelegramLayout({ value, onChange, errors, errorBase }: EntryProps) {
+  // Telegram is linked server-side from the Telegram section above; there is
+  // no bot token or chat ID to enter here. An entry without a chat_id (for
+  // example one added by hand) is not linked and cannot be saved.
+  const linked = value.chat_id !== undefined && value.chat_id !== null && value.chat_id !== ""
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <TextField
-        label="Bot token"
-        type="password"
-        placeholder="123456789:AA..."
-        value={(value.bot_token as string) ?? ""}
-        onChange={(v) => onChange({ ...value, bot_token: v })}
-        error={errors[`${errorBase}.bot_token`]}
-        hint="Issued by @BotFather"
-      />
-      <TextField
-        label="Chat ID"
-        type="number"
-        placeholder="-1001234567890"
-        value={value.chat_id === undefined || value.chat_id === null ? "" : String(value.chat_id)}
-        onChange={(v) => {
-          const parsed = Number.parseInt(v, 10)
-          onChange({ ...value, chat_id: Number.isNaN(parsed) ? undefined : parsed })
-        }}
-        error={errors[`${errorBase}.chat_id`]}
-        hint="Target chat, group or channel"
-      />
-      <ToggleField
-        label="Send resolved notifications"
-        checked={value.send_resolved === true}
-        onChange={(v) => onChange({ ...value, send_resolved: v })}
-      />
-      <ToggleField
-        label="Disable notifications"
-        hint="Keep the receiver configured but silent"
-        checked={value.disable_notifications === true}
-        onChange={(v) => onChange({ ...value, disable_notifications: v })}
-      />
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        {linked
+          ? "Alerts are sent to the linked private Telegram chat. Use the Telegram section above to link or unlink."
+          : "Not linked yet. Use the Telegram section above to link your private Telegram chat."}
+      </p>
+      <FieldError>{errors[`${errorBase}.chat_id`]}</FieldError>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <ToggleField
+          label="Send resolved notifications"
+          checked={value.send_resolved === true}
+          onChange={(v) => onChange({ ...value, send_resolved: v })}
+        />
+        <ToggleField
+          label="Disable notifications"
+          hint="Keep the receiver configured but silent"
+          checked={value.disable_notifications === true}
+          onChange={(v) => onChange({ ...value, disable_notifications: v })}
+        />
+      </div>
     </div>
   )
 }
@@ -367,13 +372,13 @@ function AddReceiverTypeMenu({
   return (
     <div className="flex flex-wrap items-center gap-2 border-t pt-3">
       <span className="text-xs text-muted-foreground">Also notify via</span>
-      {RECEIVER_TYPES.filter((t) => !existing.includes(t.id)).map((t) => (
+      {RECEIVER_TYPES.filter((t) => t.id !== "telegram" && !existing.includes(t.id)).map((t) => (
         <Button key={t.id} variant="outline" size="sm" className="h-7 text-xs" onClick={() => onAdd(t.id)}>
           <Plus className="h-3.5 w-3.5" />
           {t.label}
         </Button>
       ))}
-      {existing.length === RECEIVER_TYPES.length && (
+      {RECEIVER_TYPES.filter((t) => t.id !== "telegram").every((t) => existing.includes(t.id)) && (
         <span className="text-xs text-muted-foreground">All receiver types are configured.</span>
       )}
     </div>
@@ -382,8 +387,8 @@ function AddReceiverTypeMenu({
 
 // ── form ─────────────────────────────────────────────────
 
-export function NotificationSettingsForm({ name }: { name: string }) {
-  const query = useAlertmanagerConfig(name)
+export function NotificationSettingsForm() {
+  const query = useAlertmanagerConfig()
 
   if (query.isLoading) {
     return (
@@ -406,23 +411,17 @@ export function NotificationSettingsForm({ name }: { name: string }) {
   return (
     <ConfigEditor
       key={query.dataUpdatedAt}
-      name={name}
-      initial={query.data.data}
-      etag={query.data.etag}
+      initial={query.data}
       onSaved={query.refetch}
     />
   )
 }
 
 function ConfigEditor({
-  name,
   initial,
-  etag,
   onSaved,
 }: {
-  name: string
   initial: AlertmanagerConfig
-  etag?: string
   onSaved: () => void
 }) {
   const save = useSaveAlertmanagerConfig()
@@ -431,6 +430,11 @@ function ConfigEditor({
   const [dirty, setDirty] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [newType, setNewType] = useState<ReceiverType>("msteams")
+  const telegramLinkedQuery = useTelegramLinked({ enabled: true, refetchInterval: false })
+  const telegramLinked = telegramLinkedQuery.data === true
+  const unlinkTelegram = useUnlinkTelegram()
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false)
+  const [unlinkDialogOpen, setUnlinkDialogOpen] = useState(false)
 
   const update = useCallback((mutate: (current: AlertmanagerConfig) => AlertmanagerConfig) => {
     setDraft(mutate)
@@ -453,11 +457,11 @@ function ConfigEditor({
     }
     setMessage(null)
     save.mutate(
-      { name, config, etag },
+      { config },
       {
-        onSuccess: (result) => {
+        onSuccess: () => {
           setDirty(false)
-          setMessage(result.data?.message ?? "Configuration saved")
+          setMessage("Configuration saved")
           onSaved()
         },
       },
@@ -473,8 +477,7 @@ function ConfigEditor({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="secondary">{name}</Badge>
-        {etag && <span className="text-xs text-muted-foreground">etag {etag}</span>}
+        <Badge variant="secondary">default</Badge>
         {dirty && <span className="text-xs text-yellow-600 dark:text-yellow-500">unsaved changes</span>}
         <div className="ml-auto flex items-center gap-2">
           {(save.isError || message) && (
@@ -492,6 +495,40 @@ function ConfigEditor({
           </Button>
         </div>
       </div>
+
+      <section className="space-y-3 rounded-md border p-4">
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold">Telegram</h3>
+              {telegramLinkedQuery.isLoading ? (
+                <Badge variant="outline">Checking…</Badge>
+              ) : telegramLinked ? (
+                <Badge variant="success">Linked</Badge>
+              ) : (
+                <Badge variant="secondary">Not linked</Badge>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Link your private Telegram chat to receive alerts there. Group chats aren&apos;t
+              supported — the bot confirms in your private chat once linked.
+              {telegramLinked &&
+                " You can also send /stop to the bot in Telegram anytime to stop alerts immediately."}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {telegramLinked ? (
+              <Button variant="outline" size="sm" onClick={() => setUnlinkDialogOpen(true)}>
+                Unlink
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => setLinkDialogOpen(true)} disabled={telegramLinkedQuery.isLoading}>
+                Link Telegram
+              </Button>
+            )}
+          </div>
+        </div>
+      </section>
 
       <section className="space-y-3 rounded-md border p-4">
         <div>
@@ -558,7 +595,7 @@ function ConfigEditor({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {RECEIVER_TYPES.map((t) => (
+                {RECEIVER_TYPES.filter((t) => t.id !== "telegram").map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     {t.label}
                   </SelectItem>
@@ -613,6 +650,41 @@ function ConfigEditor({
           </div>
         )}
       </section>
+
+      <TelegramLinkDialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen} />
+
+      <Dialog open={unlinkDialogOpen} onOpenChange={(next) => !unlinkTelegram.isPending && setUnlinkDialogOpen(next)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Stop sending alerts to this Telegram chat?</DialogTitle>
+            <DialogDescription>
+              This unlinks your private Telegram chat from alerts. You can link Telegram again at
+              any time. You can also send /stop to the bot in Telegram anytime to stop alerts
+              immediately.
+            </DialogDescription>
+          </DialogHeader>
+          {unlinkTelegram.isError && (
+            <p className="text-sm text-destructive">Couldn&apos;t unlink Telegram. Please try again.</p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setUnlinkDialogOpen(false)} disabled={unlinkTelegram.isPending}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() =>
+                unlinkTelegram.mutate(undefined, {
+                  onSuccess: () => setUnlinkDialogOpen(false),
+                })
+              }
+              disabled={unlinkTelegram.isPending}
+            >
+              {unlinkTelegram.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Unlink
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

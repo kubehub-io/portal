@@ -2,11 +2,10 @@
 
 import Link from "next/link"
 import { NotificationSettingsForm } from "@/components/monitoring/notification-settings-form"
-import { DEFAULT_ALERTMANAGER_CONFIG } from "@/lib/api/monitoring"
 import { ChevronLeft } from "lucide-react"
 
 export default function AlertConfigDetailPage() {
-  const name = DEFAULT_ALERTMANAGER_CONFIG
+  const name = "default"
 
   return (
     <div className="space-y-6">
@@ -22,7 +21,7 @@ export default function AlertConfigDetailPage() {
         <p className="text-muted-foreground">Routing and receivers for firing alerts</p>
       </div>
 
-      <NotificationSettingsForm name={name} />
+      <NotificationSettingsForm />
     </div>
   )
 }

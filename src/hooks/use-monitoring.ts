@@ -3,6 +3,7 @@
 import { useMemo } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import * as monitoring from "@/lib/api/monitoring"
+import { decodeToken } from "@/lib/auth/pkce"
 import { useAuthStore } from "@/stores/auth-store"
 
 /** Alerts change slowly, so poll every two minutes. */
@@ -19,6 +20,28 @@ export function useAlerts(options?: { refetchInterval?: number; enabled?: boolea
     // disabled globally, so otherwise the list would freeze at first load.
     refetchIntervalInBackground: true,
     retry: 1,
+  })
+}
+
+/**
+ * Dismiss an alert by creating a silence matching its labels. The silenced
+ * alert comes back as suppressed, so it drops out of the active list once
+ * the alerts query refetches.
+ */
+export function useDismissAlert() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (alert: monitoring.Alert) => {
+      const { accessToken } = useAuthStore.getState()
+      const claims = accessToken ? decodeToken(accessToken) : null
+      const createdBy =
+        (typeof claims?.email === "string" && claims.email) ||
+        (typeof claims?.preferred_username === "string" && claims.preferred_username) ||
+        (typeof claims?.sub === "string" && claims.sub) ||
+        "portal-user"
+      return monitoring.createSilence(monitoring.silenceForAlert(alert, { createdBy }))
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["monitoring", "alerts"] }),
   })
 }
 
@@ -58,12 +81,10 @@ export function useSaveRules() {
     mutationFn: ({
       namespace,
       rules,
-      etag,
     }: {
       namespace: string
       rules: monitoring.CreateRuleRequest
-      etag?: string
-    }) => monitoring.putRules(namespace, rules, etag),
+    }) => monitoring.putRules(namespace, rules),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["monitoring", "rules"] }),
   })
 }
@@ -71,18 +92,17 @@ export function useSaveRules() {
 export function useDeleteRules() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ namespace, etag }: { namespace: string; etag?: string }) =>
-      monitoring.deleteRules(namespace, etag),
+    mutationFn: ({ namespace }: { namespace: string }) => monitoring.deleteRules(namespace),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["monitoring", "rules"] }),
   })
 }
 
-export function useAlertmanagerConfig(name: string | null) {
+export function useAlertmanagerConfig() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   return useQuery({
-    queryKey: ["monitoring", "alertconfig", name],
-    queryFn: () => monitoring.getAlertmanagerConfig(name!),
-    enabled: !!name && isAuthenticated,
+    queryKey: ["monitoring", "alertconfig"],
+    queryFn: () => monitoring.getAlertmanagerConfig(),
+    enabled: isAuthenticated,
     retry: 1,
   })
 }
@@ -90,16 +110,52 @@ export function useAlertmanagerConfig(name: string | null) {
 export function useSaveAlertmanagerConfig() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({
-      name,
-      config,
-      etag,
-    }: {
-      name: string
-      config: monitoring.AlertmanagerConfig
-      etag?: string
-    }) => monitoring.putAlertmanagerConfig(name, config, etag),
-    onSuccess: (_data, variables) =>
-      qc.invalidateQueries({ queryKey: ["monitoring", "alertconfig", variables.name] }),
+    mutationFn: ({ config }: { config: monitoring.AlertmanagerConfig }) =>
+      monitoring.putAlertmanagerConfig(config),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["monitoring", "alertconfig"] }),
   })
 }
+
+/** Poll how often to check whether Telegram has been linked. */
+const TELEGRAM_LINK_POLL_MS = 2_000
+
+export function useCreateTelegramLink() {
+  return useMutation({
+    mutationFn: () => monitoring.createTelegramLink(),
+  })
+}
+
+/**
+ * Whether Telegram is linked for this tenant. Polls every two seconds while
+ * `enabled` (and authenticated) until the link succeeds, then stops.
+ * Pass `refetchInterval: false` for a one-off status read.
+ */
+export function useTelegramLinked(options?: { enabled?: boolean; refetchInterval?: number | false }) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const enabled = (options?.enabled ?? true) && isAuthenticated
+  return useQuery({
+    queryKey: ["monitoring", "telegram-linked"],
+    queryFn: () => monitoring.getTelegramLinked(),
+    enabled,
+    refetchInterval: (query) => {
+      if (!enabled) return false
+      if (query.state.data === true) return false
+      return options?.refetchInterval ?? TELEGRAM_LINK_POLL_MS
+    },
+    retry: 1,
+  })
+}
+
+export function useUnlinkTelegram() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => monitoring.createTelegramUnlink(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["monitoring", "telegram-linked"] })
+      qc.invalidateQueries({ queryKey: ["monitoring", "alertconfig"] })
+    },
+  })
+}
+
+/** Alias matching the API function name. */
+export const useCreateTelegramUnlink = useUnlinkTelegram

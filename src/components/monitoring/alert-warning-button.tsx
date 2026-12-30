@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { useActiveAlerts } from "@/hooks/use-monitoring"
+import { useActiveAlerts, useDismissAlert } from "@/hooks/use-monitoring"
 import { useNow } from "@/hooks/use-now"
 import {
   alertEntity,
@@ -17,7 +17,7 @@ import {
   type Alert,
   type AlertSeverity,
 } from "@/lib/api/monitoring"
-import { BellRing, TriangleAlert } from "lucide-react"
+import { BellOff, BellRing, Loader2, TriangleAlert } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 const SEVERITY_BADGE: Record<AlertSeverity, "destructive" | "warning" | "info" | "secondary"> = {
@@ -45,6 +45,7 @@ function formatDuration(ms: number): string {
 }
 
 function AlertRow({ alert, now }: { alert: Alert; now: number }) {
+  const dismiss = useDismissAlert()
   const severity = getAlertSeverity(alert)
   const summary = alert.annotations?.summary
   const description = alert.annotations?.description
@@ -60,6 +61,22 @@ function AlertRow({ alert, now }: { alert: Alert; now: number }) {
         <Badge variant={SEVERITY_BADGE[severity]} className="shrink-0">
           {SEVERITY_LABEL[severity]}
         </Badge>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 shrink-0 px-1.5 text-[11px]"
+          disabled={dismiss.isPending}
+          title="Silence this alert for 1 hour"
+          aria-label={`Dismiss ${alertName(alert)}`}
+          onClick={() => dismiss.mutate(alert)}
+        >
+          {dismiss.isPending ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <BellOff className="h-3 w-3" />
+          )}
+          Dismiss
+        </Button>
       </div>
       {(summary || description) && (
         <div className="mt-1 w-full space-y-0.5">
@@ -76,6 +93,11 @@ function AlertRow({ alert, now }: { alert: Alert; now: number }) {
         {region && <span className="shrink-0">{region}</span>}
         {receivers.length > 0 && <span className="shrink-0">{receivers.join(", ")}</span>}
       </div>
+      {dismiss.isError && (
+        <p className="mt-1 text-[11px] text-destructive">
+          Failed to dismiss: {dismiss.error instanceof Error ? dismiss.error.message : "unknown error"}
+        </p>
+      )}
     </div>
   )
 }
