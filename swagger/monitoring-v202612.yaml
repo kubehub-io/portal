@@ -3,23 +3,7 @@ info:
   title: Monitoring Public API
   version: v202612
   description: >
-    The portal consumes the monitoring API through the standard
-    Alertmanager v2 API, the Mimir tenant Alertmanager config API, and
-    the Mimir ruler config API — all served by monitoring-api itself
-    (single aggregated, cross-region surface). The legacy custom surface
-    under /apis/monitoring-v202609 (rules, notification-settings,
-    alertconfig, alerts) is removed.
-
-    Auth: user JWT (Bearer) on all paths below. The same Alertmanager
-    paths also accept a per-tenant datasource token when called by
-    Grafana; config writes with that token are rejected (403) —
-    Grafana is read-only, the portal is the write path.
-
-    Secrets: platform credentials (Telegram bot token, SMTP relay
-    auth, Slack workspace tokens) are never returned by any endpoint.
-    Config GET returns the tenant's real destinations (email
-    addresses, Telegram chat_id, Slack channel, Teams/webhook URLs)
-    with credential fields omitted.
+    Auth: user JWT (Bearer) on all paths below.
 servers:
   - url: /
     description: Monitoring API root (same gateway host)
@@ -144,12 +128,6 @@ paths:
   /alertmanager/api/v1/alerts:
     get:
       summary: Get tenant Alertmanager config (real destinations, secrets stripped)
-      description: >
-        receivers reflect the destinations configured in the portal
-        (emails, Telegram chat_id, Slack channel, Teams/webhook URLs),
-        merged into the root receiver. Credential fields (bot_token,
-        SMTP smarthost/auth, Slack app_token/api_url) are never present.
-        telegram_linked / slack_installed are portal extensions.
       operationId: getAlertmanagerConfig
       responses:
         '200':
@@ -158,12 +136,6 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       summary: Replace tenant Alertmanager config (portal JWT only)
-      description: >
-        Whole-config replace. Server-only platform state (Slack token,
-        Telegram link codes) is preserved across posts. Any credential
-        fields sent are stripped and ignored — platform credentials are
-        injected server-side. Writes authenticated with a Grafana
-        datasource tenant token are rejected 403 (read-only via Grafana).
       operationId: postAlertmanagerConfig
       requestBody:
         required: true
@@ -246,7 +218,6 @@ paths:
   /integrations/telegram/link:
     post:
       summary: Create a Telegram linking code (portal-only onboarding)
-      description: Show deep_link (or the code) to the user; after the user opens it in Telegram and taps Start, the chat is linked and appears in the config GET receivers.
       operationId: postTelegramLink
       responses:
         '200':
@@ -256,14 +227,6 @@ paths:
   /integrations/slack/start:
     get:
       summary: Start Slack app installation (portal-only onboarding, OAuth redirect)
-      description: >
-        Default: 302 redirect to Slack OAuth consent. With ?format=json
-        or Accept: application/json, returns 200 {"url","expires_at"}
-        instead — for static browser clients that cannot attach the
-        Authorization header to a navigation nor read redirect targets
-        from fetch(). The URL (including single-use state, 10m expiry)
-        is identical in both modes. Completing OAuth flips
-        slack_installed=true in GET /alertmanager/api/v1/alerts.
       operationId: getSlackStart
       parameters:
         - name: format
