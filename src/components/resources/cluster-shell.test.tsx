@@ -10,6 +10,7 @@ vi.mock("@/hooks/use-cluster-shell", () => ({
     error: null,
     podName: null,
     namespace: null,
+    homeDir: null,
     podNodeName: null,
     start: vi.fn(),
     retry: vi.fn(),
