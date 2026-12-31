@@ -21,6 +21,7 @@ import {
   useSlackInstalled,
   useStartSlackConnect,
   useTelegramLinked,
+  useUnlinkSlack,
   useUnlinkTelegram,
 } from "@/hooks/use-monitoring"
 import { TelegramLinkDialog } from "@/components/monitoring/telegram-link-dialog"
@@ -35,6 +36,7 @@ import {
 import {
   DEFAULT_ROUTE,
   RECEIVER_TYPES,
+  SLACK_BOT_RECEIVER_NAME,
   emptyReceiver,
   ensureRouteReceiver,
   ensureSlackBotReceiver,
@@ -44,6 +46,7 @@ import {
   parseGroupBy,
   receiverTypeLabel,
   receiverTypes,
+  removeSlackBotReceiver,
   sanitizeConfig,
   uniqueReceiverName,
   validateConfig,
@@ -530,6 +533,14 @@ export function NotificationSettingsForm() {
   const slackHandled = useRef(slackBanner !== null)
   const slackStripped = useRef(false)
   const slackRefetched = useRef(false)
+  // Set when Slack is unlinked in this session. The unlink hook refetches
+  // the alertconfig, which remounts the editor (keyed below); the backend
+  // leaves saved user slack_configs untouched, so without this flag the
+  // remount would resurrect a saved kubehub-slack-bot receiver in the
+  // draft. While set (and Slack is now uninstalled) the editor seeds
+  // without that receiver. It is wrapper state, so it survives the
+  // remount; a fresh page load starts unset again.
+  const [stripSlackBotAtSeed, setStripSlackBotAtSeed] = useState(false)
 
   // Strip the landing flag so a refresh does not show the banner again.
   useEffect(() => {
@@ -590,6 +601,8 @@ export function NotificationSettingsForm() {
         key={`${query.dataUpdatedAt}:${String(slackInstalled)}`}
         initial={query.data}
         initialSlackInstalled={slackInstalled}
+        initialStripSlackBot={stripSlackBotAtSeed}
+        onSlackUnlinked={() => setStripSlackBotAtSeed(true)}
         onSaved={query.refetch}
       />
     </div>
@@ -599,6 +612,8 @@ export function NotificationSettingsForm() {
 function ConfigEditor({
   initial,
   initialSlackInstalled,
+  initialStripSlackBot,
+  onSlackUnlinked,
   onSaved,
 }: {
   initial: AlertmanagerConfig
@@ -613,15 +628,32 @@ function ConfigEditor({
    * edits (sets the channel), the draft is not marked dirty.
    */
   initialSlackInstalled?: boolean
+  /**
+   * Slack was just unlinked in this session (wrapper state, survives the
+   * refetch remount). When Slack is now uninstalled, a saved
+   * kubehub-slack-bot receiver in the fetched config is stripped from
+   * the seeded draft and the draft starts dirty, so Save persists the
+   * removal; if the receiver only ever existed as unsaved draft state,
+   * nothing is stripped at seed and there is nothing to persist.
+   */
+  initialStripSlackBot?: boolean
+  onSlackUnlinked?: () => void
   onSaved: () => void
 }) {
   const save = useSaveAlertmanagerConfig()
   const [draft, setDraft] = useState<AlertmanagerConfig>(() => {
     const base = normalizeConfig(initial)
-    return ensureRouteReceiver(initialSlackInstalled ? ensureSlackBotReceiver(base) : base)
+    if (initialSlackInstalled) return ensureRouteReceiver(ensureSlackBotReceiver(base))
+    if (initialStripSlackBot) return ensureRouteReceiver(removeSlackBotReceiver(base))
+    return base
   })
   const [errors, setErrors] = useState<ConfigErrors>({})
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(
+    () =>
+      initialStripSlackBot === true &&
+      initialSlackInstalled !== true &&
+      (initial.receivers ?? []).some((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME),
+  )
   const [message, setMessage] = useState<string | null>(null)
   const [newType, setNewType] = useState<ReceiverType>("msteams")
   const telegramLinkedQuery = useTelegramLinked({ enabled: true, refetchInterval: false })
@@ -633,6 +665,8 @@ function ConfigEditor({
   const slackInstalled = slackInstalledQuery.data === true
   const startSlackConnect = useStartSlackConnect()
   const [slackConnectError, setSlackConnectError] = useState<string | null>(null)
+  const unlinkSlack = useUnlinkSlack()
+  const [slackUnlinkDialogOpen, setSlackUnlinkDialogOpen] = useState(false)
 
   const handleConnectSlack = () => {
     setSlackConnectError(null)
@@ -665,6 +699,28 @@ function ConfigEditor({
     (patch: Partial<AlertmanagerRoute>) => update((c) => ({ ...c, route: { ...c.route, ...patch } })),
     [update],
   )
+
+  const handleUnlinkSlack = () => {
+    unlinkSlack.mutate(undefined, {
+      onSuccess: () => {
+        setSlackUnlinkDialogOpen(false)
+        setErrors({})
+        // The kubehub-slack-bot receiver only exists because Slack was
+        // linked, so it leaves the draft now (root route repointed by
+        // update). Other receivers, including manually added Slack
+        // receivers under other names, stay and explain themselves via
+        // the not-connected Slack layout/validation until removed or
+        // Slack is re-linked. Marking the wrapper also strips a saved
+        // kubehub-slack-bot when the hook's alertconfig refetch remounts
+        // this editor, since the backend leaves user slack_configs
+        // untouched; Save then persists the removal.
+        onSlackUnlinked?.()
+        if ((draft.receivers ?? []).some((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME)) {
+          update((c) => removeSlackBotReceiver(c))
+        }
+      },
+    })
+  }
 
   const handleSave = () => {
     const config = sanitizeConfig(draft)
@@ -785,7 +841,13 @@ function ConfigEditor({
               </p>
             )}
           </div>
-          {!slackInstalled && (
+          {slackInstalled ? (
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setSlackUnlinkDialogOpen(true)}>
+                Unlink Slack
+              </Button>
+            </div>
+          ) : (
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
@@ -953,6 +1015,31 @@ function ConfigEditor({
               disabled={unlinkTelegram.isPending}
             >
               {unlinkTelegram.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Unlink
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={slackUnlinkDialogOpen} onOpenChange={(next) => !unlinkSlack.isPending && setSlackUnlinkDialogOpen(next)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Disconnect Slack from this workspace?</DialogTitle>
+            <DialogDescription>
+              This unlinks your Slack workspace from alerts. Alerts will stop going to Slack, and
+              the kubehub-slack-bot receiver will be removed from the draft below. You can connect
+              Slack again at any time.
+            </DialogDescription>
+          </DialogHeader>
+          {unlinkSlack.isError && (
+            <p className="text-sm text-destructive">Couldn&apos;t unlink Slack. Please try again.</p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSlackUnlinkDialogOpen(false)} disabled={unlinkSlack.isPending}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={handleUnlinkSlack} disabled={unlinkSlack.isPending}>
+              {unlinkSlack.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Unlink
             </Button>
           </DialogFooter>

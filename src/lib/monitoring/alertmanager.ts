@@ -75,6 +75,22 @@ export function ensureSlackBotReceiver(config: AlertmanagerConfig): Alertmanager
   }
 }
 
+/**
+ * Return a config without the kubehub-slack-bot receiver (the receiver
+ * that only exists because Slack was linked), leaving every other
+ * receiver — including manually added Slack receivers under other names —
+ * untouched. Returns the input unchanged when it is not present. Callers
+ * repoint the root route with ensureRouteReceiver.
+ */
+export function removeSlackBotReceiver(config: AlertmanagerConfig): AlertmanagerConfig {
+  const receivers = config.receivers ?? []
+  if (!receivers.some((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME)) return config
+  return {
+    ...config,
+    receivers: receivers.filter((r) => r.name?.trim() !== SLACK_BOT_RECEIVER_NAME),
+  }
+}
+
 export function receiverTypeLabel(type: ReceiverType): string {
   return RECEIVER_TYPES.find((t) => t.id === type)?.label ?? type
 }

@@ -166,6 +166,18 @@ export function useStartSlackConnect() {
   })
 }
 
+/** Unlink this tenant's Slack installation and refetch the affected status/config. */
+export function useUnlinkSlack() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => monitoring.createSlackUnlink(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["monitoring", "slack-installed"] })
+      qc.invalidateQueries({ queryKey: ["monitoring", "alertconfig"] })
+    },
+  })
+}
+
 /**
  * Whether Slack is installed for this tenant. One-off status read (no polling):
  * the OAuth callback lands back on the Portal page, which invalidates this

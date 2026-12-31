@@ -326,6 +326,24 @@ paths:
           content:
             text/plain:
               schema: {type: string}
+  /integrations/slack/unlink:
+    post:
+      summary: Unlink Slack app installation (portal-only onboarding)
+      description: >
+        No body is sent: the tenant is taken from the JWT server-side.
+        Idempotent. Clears the stored Slack bot token and channel from
+        the server-only platform block (best-effort token revocation
+        never blocks the response) and leaves user slack_configs in the
+        saved Alertmanager config untouched; slack_installed flips to
+        false in GET /alertmanager/api/v1/alerts.
+      operationId: postSlackUnlink
+      responses:
+        '200':
+          description: Slack unlinked
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SlackUnlink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
 components:
   securitySchemes:
     BearerAuth:
@@ -547,3 +565,7 @@ components:
         expires_at: {type: string, format: date-time}
         bot_username: {type: string}
         deep_link: {type: string}
+    SlackUnlink:
+      type: object
+      properties:
+        slack_installed: {type: boolean}

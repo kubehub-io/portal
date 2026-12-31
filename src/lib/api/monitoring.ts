@@ -484,3 +484,21 @@ export async function getSlackInstalled(): Promise<boolean> {
   const envelope = await getAlertmanagerEnvelope()
   return envelope.slack_installed === true
 }
+
+/** Response from `POST /integrations/slack/unlink` (idempotent). */
+export interface SlackUnlinkResponse {
+  slack_installed: boolean
+}
+
+/**
+ * Unlink this tenant's Slack installation. No body is sent: the tenant is
+ * taken from the JWT server-side. Idempotent; clears the stored Slack bot
+ * token/channel server-side only and leaves user `slack_configs` in the
+ * saved config untouched (the Portal draft removes its kubehub-slack-bot
+ * receiver itself). Callers should refetch status afterwards rather than
+ * trusting this response alone.
+ */
+export async function createSlackUnlink(): Promise<SlackUnlinkResponse> {
+  const res = await monitoringFetch(`/integrations/slack/unlink`, { method: "POST" })
+  return (await res.json()) as SlackUnlinkResponse
+}

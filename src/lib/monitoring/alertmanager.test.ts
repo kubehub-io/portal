@@ -8,6 +8,7 @@ import {
   normalizeConfig,
   parseGroupBy,
   receiverTypes,
+  removeSlackBotReceiver,
   sanitizeConfig,
   uniqueReceiverName,
   validateConfig,
@@ -83,6 +84,33 @@ describe("ensureSlackBotReceiver", () => {
       receivers: [{ name: " kubehub-slack-bot ", slack_configs: [{ channel: "#ops" }] }],
     }
     expect(ensureSlackBotReceiver(existing)).toBe(existing)
+  })
+})
+
+describe("removeSlackBotReceiver", () => {
+  it("removes only kubehub-slack-bot, keeping other (even slack) receivers", () => {
+    const config = removeSlackBotReceiver({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [
+        { name: "teams", msteams_configs: [{ webhook_url: "https://x.io" }] },
+        { name: "kubehub-slack-bot", slack_configs: [{ channel: "#ops" }] },
+        { name: "custom-slack", slack_configs: [{ channel: "#other" }] },
+      ],
+    })
+    expect(config.receivers?.map((r) => r.name)).toEqual(["teams", "custom-slack"])
+  })
+
+  it("returns the input unchanged when kubehub-slack-bot is absent", () => {
+    const input = baseConfig()
+    expect(removeSlackBotReceiver(input)).toBe(input)
+  })
+
+  it("leaves a sole kubehub-slack-bot config with no receivers", () => {
+    const config = removeSlackBotReceiver({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [{ name: "kubehub-slack-bot", slack_configs: [{}] }],
+    })
+    expect(config.receivers).toEqual([])
   })
 })
 

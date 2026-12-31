@@ -33,6 +33,7 @@ import {
   silenceForAlert,
   startSlackConnect,
   getSlackInstalled,
+  createSlackUnlink,
   type Alert,
 } from "@/lib/api/monitoring"
 
@@ -466,5 +467,18 @@ describe("slack linking", () => {
 
     authFetchAtMock.mockResolvedValue(jsonResponse({ alertmanager_config: { route: {} } }))
     await expect(getSlackInstalled()).resolves.toBe(false)
+  })
+
+  it("unlinks with a POST and no body and returns slack_installed false", async () => {
+    authFetchAtMock.mockResolvedValue(jsonResponse({ slack_installed: false }))
+
+    await expect(createSlackUnlink()).resolves.toEqual({ slack_installed: false })
+    expect(authFetchAtMock).toHaveBeenCalledWith(
+      "https://alertmanager.example.test",
+      "/integrations/slack/unlink",
+      { method: "POST" },
+    )
+    const init = authFetchAtMock.mock.calls[0][2] as RequestInit
+    expect(init.body).toBeUndefined()
   })
 })

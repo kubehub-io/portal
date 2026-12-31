@@ -1,8 +1,9 @@
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  createSlackUnlink,
   getAlertmanagerConfig,
   getSlackInstalled,
   getTelegramLinked,
@@ -31,6 +32,7 @@ vi.mock("@/lib/api/monitoring", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/monitoring")>()),
   createTelegramLink: vi.fn(),
   createTelegramUnlink: vi.fn(),
+  createSlackUnlink: vi.fn(),
   getTelegramLinked: vi.fn(),
   getAlertmanagerConfig: vi.fn(),
   getSlackInstalled: vi.fn(),
@@ -42,6 +44,7 @@ const getConfigMock = vi.mocked(getAlertmanagerConfig)
 const getLinkedMock = vi.mocked(getTelegramLinked)
 const getSlackInstalledMock = vi.mocked(getSlackInstalled)
 const putConfigMock = vi.mocked(putAlertmanagerConfig)
+const createSlackUnlinkMock = vi.mocked(createSlackUnlink)
 const startSlackConnectMock = vi.mocked(startSlackConnect)
 
 const SLACK_URL = "https://slack.com/oauth/v2/authorize?state=nonce-1"
@@ -61,6 +64,8 @@ beforeEach(() => {
   getConfigMock.mockReset()
   getLinkedMock.mockReset()
   getSlackInstalledMock.mockReset()
+  createSlackUnlinkMock.mockReset()
+  createSlackUnlinkMock.mockResolvedValue({ slack_installed: false })
   putConfigMock.mockReset()
   putConfigMock.mockResolvedValue(undefined)
   startSlackConnectMock.mockReset()
@@ -242,6 +247,95 @@ describe("kubehub-slack-bot receiver", () => {
         receivers: [{ name: "kubehub-slack-bot", slack_configs: [{ channel: "#ops-alerts" }] }],
       }),
     )
+  })
+})
+
+describe("Slack unlink", () => {
+  it("shows no unlink button when Slack is not connected", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("teams")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /unlink slack/i })).not.toBeInTheDocument()
+  })
+
+  it("confirms before unlinking, then flips to Not connected and removes kubehub-slack-bot from the draft", async () => {
+    let installed = true
+    getSlackInstalledMock.mockImplementation(async () => installed)
+    createSlackUnlinkMock.mockImplementation(async () => {
+      installed = false
+      return { slack_installed: false }
+    })
+    renderForm()
+
+    await screen.findByDisplayValue("kubehub-slack-bot")
+    fireEvent.change(screen.getByPlaceholderText("#alerts"), { target: { value: "#ops" } })
+
+    fireEvent.click(screen.getByRole("button", { name: /unlink slack/i }))
+    const dialogEl = await screen.findByRole("dialog")
+    expect(within(dialogEl).getByText(/disconnect slack/i)).toBeInTheDocument()
+    expect(within(dialogEl).getByText(/alerts will stop going to slack/i)).toBeInTheDocument()
+    expect(within(dialogEl).getByText(/connect slack again at any time/i)).toBeInTheDocument()
+    expect(createSlackUnlinkMock).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
+
+    await waitFor(() => expect(createSlackUnlinkMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText("Not connected")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /connect slack/i })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByDisplayValue("kubehub-slack-bot")).not.toBeInTheDocument(),
+    )
+    expect(screen.getByDisplayValue("teams")).toBeInTheDocument()
+  })
+
+  it("strips a saved kubehub-slack-bot after the alertconfig refetch and starts dirty so the removal can be saved", async () => {
+    let installed = true
+    getSlackInstalledMock.mockImplementation(async () => installed)
+    createSlackUnlinkMock.mockImplementation(async () => {
+      installed = false
+      return { slack_installed: false }
+    })
+    // The backend leaves saved slack_configs untouched on unlink, so the
+    // refetched config still contains the saved kubehub-slack-bot.
+    getConfigMock.mockResolvedValue({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [
+        { name: "kubehub-slack-bot", slack_configs: [{ channel: "#ops" }] },
+        { name: "teams", msteams_configs: [{ webhook_url: "https://x.io/hook" }] },
+      ],
+    })
+    renderForm()
+
+    await screen.findByDisplayValue("kubehub-slack-bot")
+    fireEvent.click(screen.getByRole("button", { name: /unlink slack/i }))
+    const dialogEl = await screen.findByRole("dialog")
+    fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
+
+    await screen.findByText("Not connected")
+    await waitFor(() =>
+      expect(screen.queryByDisplayValue("kubehub-slack-bot")).not.toBeInTheDocument(),
+    )
+    expect(screen.getByDisplayValue("teams")).toBeInTheDocument()
+    // Removal of saved state is a pending change: Save is enabled.
+    expect(screen.getByRole("button", { name: /^save$/i })).not.toBeDisabled()
+    expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument()
+  })
+
+  it("shows generic unlink error copy without leaking the server message and keeps state", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    createSlackUnlinkMock.mockRejectedValue(new Error("internal secret detail"))
+    renderForm()
+
+    await screen.findByDisplayValue("kubehub-slack-bot")
+    fireEvent.click(screen.getByRole("button", { name: /unlink slack/i }))
+    const dialogEl = await screen.findByRole("dialog")
+    fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
+
+    expect(await screen.findByText(/couldn't unlink slack\. please try again\./i)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain("internal secret detail")
+    expect(screen.getByText("Connected")).toBeInTheDocument()
+    expect(screen.getByDisplayValue("kubehub-slack-bot")).toBeInTheDocument()
+    expect(createSlackUnlinkMock).toHaveBeenCalledTimes(1)
   })
 })
 
