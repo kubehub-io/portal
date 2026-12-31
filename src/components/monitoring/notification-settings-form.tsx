@@ -648,11 +648,19 @@ function ConfigEditor({
     return base
   })
   const [errors, setErrors] = useState<ConfigErrors>({})
+  // Dirty at seed when seeding changed saved state: a saved
+  // kubehub-slack-bot carrying telegram_configs (the backend-injected
+  // phantom normalizeConfig strips) or a receiver removed at seed after
+  // Slack unlink. Save then persists the cleanup/removal; a merely
+  // ensured new kubehub-slack-bot receiver does not dirty the draft.
   const [dirty, setDirty] = useState(
     () =>
-      initialStripSlackBot === true &&
-      initialSlackInstalled !== true &&
-      (initial.receivers ?? []).some((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME),
+      (initial.receivers ?? []).some(
+        (r) =>
+          r.name?.trim() === SLACK_BOT_RECEIVER_NAME &&
+          ((r.telegram_configs?.length ?? 0) > 0 ||
+            (initialStripSlackBot === true && initialSlackInstalled !== true)),
+      ),
   )
   const [message, setMessage] = useState<string | null>(null)
   const [newType, setNewType] = useState<ReceiverType>("msteams")

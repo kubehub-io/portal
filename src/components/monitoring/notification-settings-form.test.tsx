@@ -250,6 +250,68 @@ describe("kubehub-slack-bot receiver", () => {
   })
 })
 
+describe("kubehub-slack-bot telegram cleanup", () => {
+  const telegramBotReceiver = {
+    name: "kubehub-telegram-bot",
+    telegram_configs: [{ chat_id: 123 }],
+  }
+
+  it("seeds a Slack-only kubehub-slack-bot alongside an existing kubehub-telegram-bot", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue({
+      route: { receiver: "kubehub-telegram-bot" },
+      receivers: [telegramBotReceiver],
+    })
+    renderForm()
+
+    expect(await screen.findByDisplayValue("kubehub-slack-bot")).toBeInTheDocument()
+    // No merged "Telegram, Slack" badge, and the Telegram layout renders
+    // only on the telegram bot card, not on the seeded Slack receiver.
+    expect(screen.queryByText("Telegram, Slack")).not.toBeInTheDocument()
+    expect(screen.getAllByText(/linked private Telegram chat/i)).toHaveLength(1)
+    expect(screen.getByPlaceholderText("#alerts")).toBeInTheDocument()
+  })
+
+  it("cleans a saved kubehub-slack-bot with telegram_configs on load, starts dirty, and saves no telegram for it", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [
+        telegramBotReceiver,
+        {
+          name: "kubehub-slack-bot",
+          telegram_configs: [{ chat_id: 123 }],
+          slack_configs: [{ channel: "#general" }],
+        },
+      ],
+    })
+    renderForm()
+
+    expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
+    expect(screen.queryByText("Telegram, Slack")).not.toBeInTheDocument()
+    expect(screen.getAllByText(/linked private Telegram chat/i)).toHaveLength(1)
+    // Cleaning saved state is a pending change, so Save persists it.
+    expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^save$/i })).not.toBeDisabled()
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    const savedConfig = putConfigMock.mock.calls[0][0] as AlertmanagerConfig
+    const savedSlackBot = savedConfig.receivers?.find((r) => r.name === "kubehub-slack-bot")
+    expect(savedSlackBot).toEqual({
+      name: "kubehub-slack-bot",
+      slack_configs: [{ channel: "#general" }],
+    })
+    expect(savedSlackBot?.telegram_configs).toBeUndefined()
+    // kubehub-telegram-bot is untouched by the cleanup.
+    expect(
+      savedConfig.receivers?.find((r) => r.name === "kubehub-telegram-bot")?.telegram_configs,
+    ).toEqual([{ chat_id: 123 }])
+    expect(savedConfig.route.receiver).toBe("kubehub-slack-bot")
+  })
+})
+
 describe("Slack unlink", () => {
   it("shows no unlink button when Slack is not connected", async () => {
     renderForm()

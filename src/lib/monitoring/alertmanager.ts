@@ -64,14 +64,61 @@ export const SLACK_BOT_RECEIVER_NAME = "kubehub-slack-bot"
  * credentials: the backend strips `api_url`/`app_token` on save and
  * injects the installed bot token as `app_token` when rendering for the
  * distributor, so the user only supplies a channel. Returns the input
- * unchanged when the receiver is already present.
+ * unchanged when a receiver with that name already has a Slack config;
+ * an existing receiver with that name but no Slack config (for example
+ * after stripTelegramFromSlackBotReceiver removed a phantom Telegram
+ * entry) gains a single empty Slack config in place instead of a
+ * duplicate receiver.
  */
 export function ensureSlackBotReceiver(config: AlertmanagerConfig): AlertmanagerConfig {
   const receivers = config.receivers ?? []
-  if (receivers.some((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME)) return config
+  const existingIndex = receivers.findIndex((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME)
+  if (existingIndex === -1) {
+    return {
+      ...config,
+      receivers: [...receivers, { name: SLACK_BOT_RECEIVER_NAME, slack_configs: [{}] }],
+    }
+  }
+  if ((receivers[existingIndex].slack_configs?.length ?? 0) > 0) return config
   return {
     ...config,
-    receivers: [...receivers, { name: SLACK_BOT_RECEIVER_NAME, slack_configs: [{}] }],
+    receivers: receivers.map((r, i) => (i === existingIndex ? { ...r, slack_configs: [{}] } : r)),
+  }
+}
+
+/**
+ * Remove `telegram_configs` from the receiver named exactly
+ * kubehub-slack-bot, leaving every other receiver (including
+ * kubehub-telegram-bot and custom receivers with Telegram) untouched.
+ *
+ * Why: the backend merges the linked Telegram chat into the root
+ * receiver on every served config, whatever that receiver is for. When
+ * kubehub-slack-bot is the root, it comes back carrying a Telegram
+ * entry it never had in the saved config; seeding/saving that verbatim
+ * renders a Telegram section on the Slack receiver and persists a
+ * phantom Telegram destination on it (duplicate delivery). There is no
+ * marker distinguishing such an injected entry from a saved one, and
+ * the Portal UI offers no way to add Telegram to a receiver explicitly
+ * (Telegram is excluded from the add menus, arriving only via the
+ * backend render), so the exact reserved name is kept Telegram-free.
+ * Other destination types a user may have configured on that receiver
+ * are left alone. Returns the input unchanged when no exact-name
+ * receiver carries Telegram configs.
+ */
+export function stripTelegramFromSlackBotReceiver(config: AlertmanagerConfig): AlertmanagerConfig {
+  const receivers = config.receivers ?? []
+  const hasPhantomTelegram = receivers.some(
+    (r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME && (r.telegram_configs?.length ?? 0) > 0,
+  )
+  if (!hasPhantomTelegram) return config
+  return {
+    ...config,
+    receivers: receivers.map((r) => {
+      if (r.name?.trim() !== SLACK_BOT_RECEIVER_NAME || !r.telegram_configs?.length) return r
+      const next = { ...r }
+      delete next.telegram_configs
+      return next
+    }),
   }
 }
 
@@ -185,7 +232,10 @@ export function ensureRouteReceiver(config: AlertmanagerConfig): AlertmanagerCon
 export function normalizeConfig(config?: AlertmanagerConfig): AlertmanagerConfig {
   const receivers = (config?.receivers ?? []).map((r) => ({ ...r }))
   const route = normalizeRoute(config?.route)
-  return ensureRouteReceiver({ route, receivers })
+  // Draft seeding cleans a phantom backend-injected Telegram entry off
+  // the reserved kubehub-slack-bot receiver (see
+  // stripTelegramFromSlackBotReceiver); every other receiver is kept.
+  return ensureRouteReceiver(stripTelegramFromSlackBotReceiver({ route, receivers }))
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -214,8 +264,16 @@ export function sanitizeConfig(config: AlertmanagerConfig): AlertmanagerConfig {
   const receivers = (config.receivers ?? [])
     .map((receiver) => {
       const next: AlertmanagerReceiver = { ...receiver }
+      // A phantom Telegram entry on the reserved kubehub-slack-bot
+      // receiver (backend root injection, see
+      // stripTelegramFromSlackBotReceiver) must never be sent back.
+      const isSlackBotReceiver = receiver.name?.trim() === SLACK_BOT_RECEIVER_NAME
       for (const type of RECEIVER_TYPES) {
         const key = RECEIVER_CONFIG_KEY[type.id]
+        if (isSlackBotReceiver && type.id === "telegram") {
+          delete next[key]
+          continue
+        }
         const configs = getReceiverConfigs<Record<string, unknown>>(receiver, type.id)
         if (configs.length > 0) {
           next[key] = configs.map((config) => {

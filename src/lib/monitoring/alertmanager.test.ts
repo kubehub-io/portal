@@ -10,6 +10,7 @@ import {
   receiverTypes,
   removeSlackBotReceiver,
   sanitizeConfig,
+  stripTelegramFromSlackBotReceiver,
   uniqueReceiverName,
   validateConfig,
   withReceiverConfigs,
@@ -84,6 +85,73 @@ describe("ensureSlackBotReceiver", () => {
       receivers: [{ name: " kubehub-slack-bot ", slack_configs: [{ channel: "#ops" }] }],
     }
     expect(ensureSlackBotReceiver(existing)).toBe(existing)
+  })
+
+  it("adds a slack config in place to an existing kubehub-slack-bot with none, without duplicating the name", () => {
+    const config = ensureSlackBotReceiver({
+      route: {},
+      receivers: [{ name: "kubehub-slack-bot", telegram_configs: [{ chat_id: 123 }] }],
+    })
+    expect(config.receivers).toEqual([
+      { name: "kubehub-slack-bot", telegram_configs: [{ chat_id: 123 }], slack_configs: [{}] },
+    ])
+  })
+})
+
+describe("stripTelegramFromSlackBotReceiver", () => {
+  const telegramBot = { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 123 }] }
+  const customTelegram = { name: "custom", telegram_configs: [{ chat_id: 456 }] }
+
+  it("removes telegram_configs only from kubehub-slack-bot, leaving telegram elsewhere unchanged", () => {
+    const input: AlertmanagerConfig = {
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [
+        telegramBot,
+        { name: "kubehub-slack-bot", telegram_configs: [{ chat_id: 123 }], slack_configs: [{ channel: "#general" }] },
+        customTelegram,
+      ],
+    }
+    const cleaned = stripTelegramFromSlackBotReceiver(input)
+    expect(cleaned.receivers?.[0]).toBe(telegramBot)
+    expect(cleaned.receivers?.[1]).toEqual({
+      name: "kubehub-slack-bot",
+      slack_configs: [{ channel: "#general" }],
+    })
+    expect(receiverTypes(cleaned.receivers?.[1] ?? {})).toEqual(["slack"])
+    expect(cleaned.receivers?.[2]).toBe(customTelegram)
+  })
+
+  it("returns the input unchanged when kubehub-slack-bot has no telegram_configs", () => {
+    const input = ensureSlackBotReceiver(baseConfig())
+    expect(stripTelegramFromSlackBotReceiver(input)).toBe(input)
+  })
+
+  it("normalizeConfig seeding cleans a saved bad kubehub-slack-bot and ensure then yields Slack-only", () => {
+    const seeded = ensureSlackBotReceiver(
+      normalizeConfig({
+        route: { receiver: "kubehub-slack-bot" },
+        receivers: [
+          telegramBot,
+          { name: "kubehub-slack-bot", telegram_configs: [{ chat_id: 123 }], slack_configs: [{ channel: "#general" }] },
+        ],
+      }),
+    )
+    const slackBot = seeded.receivers?.find((r) => r.name === "kubehub-slack-bot")
+    expect(slackBot).toEqual({ name: "kubehub-slack-bot", slack_configs: [{ channel: "#general" }] })
+    expect(receiverTypes(slackBot ?? {})).toEqual(["slack"])
+    expect(seeded.receivers?.[0]).toEqual(telegramBot)
+  })
+
+  it("seeding a telegram-only kubehub-slack-bot yields a fresh Slack-only receiver, no clone of kubehub-telegram-bot", () => {
+    const seeded = ensureSlackBotReceiver(
+      normalizeConfig({
+        route: { receiver: "kubehub-telegram-bot" },
+        receivers: [telegramBot, { name: "kubehub-slack-bot", telegram_configs: [{ chat_id: 123 }] }],
+      }),
+    )
+    expect(seeded.receivers?.map((r) => r.name)).toEqual(["kubehub-telegram-bot", "kubehub-slack-bot"])
+    expect(seeded.receivers?.[1]).toEqual({ name: "kubehub-slack-bot", slack_configs: [{}] })
+    expect(receiverTypes(seeded.receivers?.[1] ?? {})).toEqual(["slack"])
   })
 })
 
@@ -226,6 +294,42 @@ describe("sanitizeConfig", () => {
     expect(sanitizeConfig({ route: { receiver: "second" }, receivers }).route.receiver).toBe("second")
     expect(sanitizeConfig({ route: { receiver: "gone" }, receivers }).route.receiver).toBe("first")
     expect(sanitizeConfig({ route: {}, receivers }).route.receiver).toBe("first")
+  })
+
+  it("never sends phantom telegram_configs for kubehub-slack-bot, but keeps telegram on other receivers", () => {
+    const config = sanitizeConfig({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [
+        { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 123 }] },
+        {
+          name: "kubehub-slack-bot",
+          telegram_configs: [{ chat_id: 123 }],
+          slack_configs: [{ channel: "#general" }],
+        },
+        { name: "custom", telegram_configs: [{ chat_id: 456 }] },
+      ],
+    })
+    expect(config.receivers?.find((r) => r.name === "kubehub-slack-bot")).toEqual({
+      name: "kubehub-slack-bot",
+      slack_configs: [{ channel: "#general" }],
+    })
+    expect(config.receivers?.find((r) => r.name === "kubehub-telegram-bot")?.telegram_configs).toEqual([
+      { chat_id: 123 },
+    ])
+    expect(config.receivers?.find((r) => r.name === "custom")?.telegram_configs).toEqual([{ chat_id: 456 }])
+    expect(config.route.receiver).toBe("kubehub-slack-bot")
+  })
+
+  it("drops a kubehub-slack-bot left with no destinations after phantom telegram removal", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [
+        { name: "kubehub-slack-bot", telegram_configs: [{ chat_id: 123 }] },
+        { name: "mail", email_configs: [{ to: "oncall@example.com" }] },
+      ],
+    })
+    expect(config.receivers?.map((r) => r.name)).toEqual(["mail"])
+    expect(config.route.receiver).toBe("mail")
   })
 
   it("keeps only a slack channel and send_resolved, stripping every credential field", () => {
