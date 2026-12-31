@@ -348,6 +348,18 @@ export interface EmailConfig {
   send_resolved?: boolean
 }
 
+/**
+ * Slack destination as exposed by the monitoring API
+ * (`slack_configs` in swagger/monitoring-v202612.yaml): only `channel` and
+ * `send_resolved` are user-visible. The bot/app token is stored server-side
+ * from the Slack OAuth installation and injected by the backend on the
+ * distributor render, so no token/api_url field belongs here.
+ */
+export interface SlackConfig {
+  channel?: string
+  send_resolved?: boolean
+}
+
 export interface MSTeamsConfig {
   webhook_url?: string
   send_resolved?: boolean
@@ -370,6 +382,7 @@ export interface AlertmanagerRoute {
 
 export interface AlertmanagerReceiver {
   name?: string
+  slack_configs?: SlackConfig[]
   telegram_configs?: TelegramConfig[]
   email_configs?: EmailConfig[]
   msteams_configs?: MSTeamsConfig[]

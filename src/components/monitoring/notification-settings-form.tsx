@@ -36,6 +36,8 @@ import {
   DEFAULT_ROUTE,
   RECEIVER_TYPES,
   emptyReceiver,
+  ensureRouteReceiver,
+  ensureSlackBotReceiver,
   formatGroupBy,
   getReceiverConfigs,
   normalizeConfig,
@@ -134,6 +136,8 @@ type EntryProps = {
   onChange: (next: Entry) => void
   errors: ConfigErrors
   errorBase: string
+  /** Known Slack installation state, when the layout needs it to explain itself. */
+  slackInstalled?: boolean
 }
 
 function MSTeamsLayout({ value, onChange, errors, errorBase }: EntryProps) {
@@ -183,6 +187,41 @@ function TelegramLayout({ value, onChange, errors, errorBase }: EntryProps) {
           checked={value.disable_notifications === true}
           onChange={(v) => onChange({ ...value, disable_notifications: v })}
         />
+      </div>
+    </div>
+  )
+}
+
+function SlackLayout({ value, onChange, errors, errorBase, slackInstalled }: EntryProps) {
+  // Slack is connected server-side from the Slack section above; there is
+  // no bot token or app credential to enter here (the backend strips any
+  // such fields and injects the installed token when rendering). The only
+  // destination the user supplies is the channel. The auto-added
+  // kubehub-slack-bot receiver starts with no channel, so it cannot save
+  // until one is set here.
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        {slackInstalled === false
+          ? "Not connected yet. Use the Slack section above to connect your Slack workspace."
+          : "Alerts are sent to this Slack channel using the connected workspace. The bot token is configured server-side, so there is no token to enter here."}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField
+          label="Channel"
+          placeholder="#alerts"
+          value={(value.channel as string) ?? ""}
+          onChange={(v) => onChange({ ...value, channel: v })}
+          error={errors[`${errorBase}.channel`]}
+          hint="Channel the kubehub bot should post to; invite the bot to the channel if it is not a member yet"
+        />
+        <div className="flex items-end pb-1">
+          <ToggleField
+            label="Send resolved notifications"
+            checked={value.send_resolved === true}
+            onChange={(v) => onChange({ ...value, send_resolved: v })}
+          />
+        </div>
       </div>
     </div>
   )
@@ -254,6 +293,7 @@ function WebhookLayout({ value, onChange, errors, errorBase }: EntryProps) {
 const RECEIVER_LAYOUTS: Record<ReceiverType, (props: EntryProps) => React.ReactElement> = {
   msteams: MSTeamsLayout,
   telegram: TelegramLayout,
+  slack: SlackLayout,
   email: EmailLayout,
   webhook: WebhookLayout,
 }
@@ -261,6 +301,7 @@ const RECEIVER_LAYOUTS: Record<ReceiverType, (props: EntryProps) => React.ReactE
 const RECEIVER_ICONS: Record<ReceiverType, React.ReactNode> = {
   msteams: <Badge variant="info">Teams</Badge>,
   telegram: <Badge variant="info">Telegram</Badge>,
+  slack: <Badge variant="info">Slack</Badge>,
   email: <Badge variant="info">Email</Badge>,
   webhook: <Badge variant="info">Webhook</Badge>,
 }
@@ -273,12 +314,14 @@ function ReceiverCard({
   errors,
   onChange,
   onRemove,
+  slackInstalled,
 }: {
   receiver: AlertmanagerReceiver
   index: number
   errors: ConfigErrors
   onChange: (next: AlertmanagerReceiver) => void
   onRemove: () => void
+  slackInstalled?: boolean
 }) {
   const types = receiverTypes(receiver)
   const receiverError = errors[`receivers.${index}.name`]
@@ -348,6 +391,7 @@ function ReceiverCard({
                     onChange={(next) => patchType(type, configs.map((c, i) => (i === entryIndex ? next : c)))}
                     errors={errors}
                     errorBase={`receivers.${index}.${type}.${entryIndex}`}
+                    slackInstalled={slackInstalled}
                   />
                 </div>
               ))}
@@ -466,6 +510,12 @@ function SlackLandingBannerView({
 
 export function NotificationSettingsForm() {
   const query = useAlertmanagerConfig()
+  // The editor seeds its draft once (keyed remount below), so the Slack
+  // installation state is read here, before the editor mounts, and passed
+  // in: a linked workspace gets its kubehub-slack-bot receiver in the
+  // initial draft rather than via an effect pushing data into state.
+  const slackInstalledQuery = useSlackInstalled({ enabled: true })
+  const slackInstalled = slackInstalledQuery.isLoading ? undefined : slackInstalledQuery.data === true
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -530,12 +580,16 @@ export function NotificationSettingsForm() {
 
   // Keyed on the fetched version so a refetch (including the one after a save)
   // resets the draft instead of needing an effect to push data into state.
+  // The settled Slack state is part of the key so the one remount after it
+  // resolves seeds the draft with (or without) kubehub-slack-bot; a later
+  // refetch returning the same state does not remount again.
   return (
     <div className="space-y-6">
       {banner}
       <ConfigEditor
-        key={query.dataUpdatedAt}
+        key={`${query.dataUpdatedAt}:${String(slackInstalled)}`}
         initial={query.data}
+        initialSlackInstalled={slackInstalled}
         onSaved={query.refetch}
       />
     </div>
@@ -544,13 +598,28 @@ export function NotificationSettingsForm() {
 
 function ConfigEditor({
   initial,
+  initialSlackInstalled,
   onSaved,
 }: {
   initial: AlertmanagerConfig
+  /**
+   * Slack installation state when this editor instance was seeded (the
+   * wrapper keys remounts on it). When true, the draft starts with the
+   * kubehub-slack-bot receiver ensured exactly once: an empty Slack entry
+   * the user completes with a channel, while the backend injects the bot
+   * token server-side on save/render — no secret ever enters the draft.
+   * Removing it in this session is respected; a fresh page load re-adds
+   * it, since there is no persisted "dismissed" flag. Until the user
+   * edits (sets the channel), the draft is not marked dirty.
+   */
+  initialSlackInstalled?: boolean
   onSaved: () => void
 }) {
   const save = useSaveAlertmanagerConfig()
-  const [draft, setDraft] = useState<AlertmanagerConfig>(() => normalizeConfig(initial))
+  const [draft, setDraft] = useState<AlertmanagerConfig>(() => {
+    const base = normalizeConfig(initial)
+    return ensureRouteReceiver(initialSlackInstalled ? ensureSlackBotReceiver(base) : base)
+  })
   const [errors, setErrors] = useState<ConfigErrors>({})
   const [dirty, setDirty] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -584,7 +653,10 @@ function ConfigEditor({
   }
 
   const update = useCallback((mutate: (current: AlertmanagerConfig) => AlertmanagerConfig) => {
-    setDraft(mutate)
+    // Keep the root route pointing at an existing receiver after every
+    // edit: a sole receiver becomes the root, and a dangling/missing
+    // root in multi-receiver mode falls back to the first receiver.
+    setDraft((current) => ensureRouteReceiver(mutate(current)))
     setDirty(true)
     setMessage(null)
   }, [])
@@ -596,7 +668,12 @@ function ConfigEditor({
 
   const handleSave = () => {
     const config = sanitizeConfig(draft)
-    const found = validateConfig(config)
+    const found = validateConfig(config, {
+      // While the installed check is still in flight the state is
+      // unknown (undefined); once settled, an uninstalled Slack entry
+      // is rejected instead of saving an undeliverable receiver.
+      slackInstalled: slackInstalledQuery.isLoading ? undefined : slackInstalled,
+    })
     setErrors(found)
     if (Object.keys(found).length > 0) {
       setMessage("Fix the highlighted fields before saving")
@@ -620,6 +697,13 @@ function ConfigEditor({
     setMessage(null)
     onSaved()
   }
+
+  // Routing is only meaningful with a choice to make: exactly one
+  // receiver gets all alerts (root route is pointed at it on save), so
+  // the advanced routing UI is hidden. Zero receivers also hides it —
+  // there is nothing to route to yet. Receiver editing and add/remove
+  // controls stay visible in every mode.
+  const showRouting = (draft.receivers ?? []).length > 1
 
   return (
     <div className="space-y-6">
@@ -692,7 +776,7 @@ function ConfigEditor({
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {slackInstalled
-                ? "Slack is connected for this workspace, and alerts can be sent there."
+                ? "Slack is connected for this workspace, and alerts can be sent there. A kubehub-slack-bot receiver is added below — set its channel to finish."
                 : "Connect your Slack workspace to receive alerts there. You will approve access in Slack, then return here automatically."}
             </p>
             {slackConnectError && (
@@ -716,6 +800,7 @@ function ConfigEditor({
         </div>
       </section>
 
+      {showRouting && (
       <section className="space-y-3 rounded-md border p-4">
         <div>
           <h3 className="text-sm font-semibold">Route</h3>
@@ -768,6 +853,7 @@ function ConfigEditor({
           ))}
         </div>
       </section>
+      )}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
@@ -819,6 +905,7 @@ function ConfigEditor({
                 receiver={receiver}
                 index={index}
                 errors={errors}
+                slackInstalled={slackInstalledQuery.isLoading ? undefined : slackInstalled}
                 onChange={(next) =>
                   update((c) => ({
                     ...c,

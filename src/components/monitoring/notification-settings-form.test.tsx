@@ -6,7 +6,9 @@ import {
   getAlertmanagerConfig,
   getSlackInstalled,
   getTelegramLinked,
+  putAlertmanagerConfig,
   startSlackConnect,
+  type AlertmanagerConfig,
 } from "@/lib/api/monitoring"
 import { useAuthStore } from "@/stores/auth-store"
 import {
@@ -32,12 +34,14 @@ vi.mock("@/lib/api/monitoring", async (importOriginal) => ({
   getTelegramLinked: vi.fn(),
   getAlertmanagerConfig: vi.fn(),
   getSlackInstalled: vi.fn(),
+  putAlertmanagerConfig: vi.fn(),
   startSlackConnect: vi.fn(),
 }))
 
 const getConfigMock = vi.mocked(getAlertmanagerConfig)
 const getLinkedMock = vi.mocked(getTelegramLinked)
 const getSlackInstalledMock = vi.mocked(getSlackInstalled)
+const putConfigMock = vi.mocked(putAlertmanagerConfig)
 const startSlackConnectMock = vi.mocked(startSlackConnect)
 
 const SLACK_URL = "https://slack.com/oauth/v2/authorize?state=nonce-1"
@@ -57,6 +61,8 @@ beforeEach(() => {
   getConfigMock.mockReset()
   getLinkedMock.mockReset()
   getSlackInstalledMock.mockReset()
+  putConfigMock.mockReset()
+  putConfigMock.mockResolvedValue(undefined)
   startSlackConnectMock.mockReset()
   navMocks.replace.mockReset()
   navMocks.search = ""
@@ -168,6 +174,149 @@ describe("Slack landing banner", () => {
 
     expect(await screen.findByText("Not connected")).toBeInTheDocument()
     expect(navMocks.replace).not.toHaveBeenCalled()
+  })
+})
+
+describe("kubehub-slack-bot receiver", () => {
+  it("auto-adds kubehub-slack-bot exactly once when Slack is installed", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    renderForm()
+
+    expect(await screen.findByDisplayValue("kubehub-slack-bot")).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue("kubehub-slack-bot")).toHaveLength(1)
+    // The channel is the user-supplied destination; no token field exists.
+    expect(screen.getByPlaceholderText("#alerts")).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain("bot_token")
+    expect(document.body.textContent).not.toContain("app_token")
+  })
+
+  it("does not auto-add kubehub-slack-bot when Slack is not installed", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("teams")).toBeInTheDocument()
+    expect(screen.queryByDisplayValue("kubehub-slack-bot")).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText("#alerts")).not.toBeInTheDocument()
+  })
+
+  it("does not duplicate an existing kubehub-slack-bot receiver", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [{ name: "kubehub-slack-bot", slack_configs: [{ channel: "#alerts" }] }],
+    })
+    renderForm()
+
+    expect(await screen.findByDisplayValue("kubehub-slack-bot")).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue("kubehub-slack-bot")).toHaveLength(1)
+    expect(screen.getByDisplayValue("#alerts")).toBeInTheDocument()
+    // Nothing was added, so the draft is not dirty.
+    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled()
+  })
+
+  it("does not re-add kubehub-slack-bot after it is removed in the same session", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    renderForm()
+
+    await screen.findByDisplayValue("kubehub-slack-bot")
+    fireEvent.click(screen.getAllByTitle("Remove receiver")[1])
+
+    await waitFor(() =>
+      expect(screen.queryByDisplayValue("kubehub-slack-bot")).not.toBeInTheDocument(),
+    )
+    expect(screen.getByDisplayValue("teams")).toBeInTheDocument()
+  })
+
+  it("saves the sole kubehub-slack-bot receiver with the root route pointed at it once a channel is set", async () => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue({ route: {}, receivers: [] })
+    renderForm()
+
+    await screen.findByDisplayValue("kubehub-slack-bot")
+    fireEvent.change(screen.getByPlaceholderText("#alerts"), { target: { value: "#ops-alerts" } })
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    expect(putConfigMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        route: expect.objectContaining({ receiver: "kubehub-slack-bot" }),
+        receivers: [{ name: "kubehub-slack-bot", slack_configs: [{ channel: "#ops-alerts" }] }],
+      }),
+    )
+  })
+})
+
+describe("routing UI visibility", () => {
+  const twoReceivers: AlertmanagerConfig = {
+    route: { receiver: "teams" },
+    receivers: [
+      { name: "teams", msteams_configs: [{ webhook_url: "https://x.io/hook" }] },
+      { name: "mail", email_configs: [{ to: "oncall@example.com" }] },
+    ],
+  }
+
+  it("hides the routing UI with exactly one receiver but keeps receiver editing and add/remove controls", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("teams")).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "Route" })).not.toBeInTheDocument()
+    expect(screen.queryByText("Group by")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /add receiver/i })).toBeInTheDocument()
+    expect(screen.getByTitle("Remove receiver")).toBeInTheDocument()
+  })
+
+  it("shows the routing UI with multiple receivers", async () => {
+    getConfigMock.mockResolvedValue(twoReceivers)
+    renderForm()
+
+    expect(await screen.findByDisplayValue("mail")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Route" })).toBeInTheDocument()
+    expect(screen.getByText("Group by")).toBeInTheDocument()
+  })
+
+  it("reveals the routing UI when a second receiver is added to a single-receiver config", async () => {
+    renderForm()
+
+    await screen.findByDisplayValue("teams")
+    expect(screen.queryByRole("heading", { name: "Route" })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /add receiver/i }))
+
+    expect(await screen.findByRole("heading", { name: "Route" })).toBeInTheDocument()
+    expect(screen.getByDisplayValue("receiver-2")).toBeInTheDocument()
+  })
+
+  it("hides the routing UI when removing receivers down to one", async () => {
+    getConfigMock.mockResolvedValue(twoReceivers)
+    renderForm()
+
+    await screen.findByDisplayValue("mail")
+    expect(screen.getByRole("heading", { name: "Route" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByTitle("Remove receiver")[0])
+
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Route" })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByDisplayValue("mail")).toBeInTheDocument()
+    expect(screen.queryByDisplayValue("teams")).not.toBeInTheDocument()
+  })
+
+  it("points the root route at a renamed sole receiver on save", async () => {
+    renderForm()
+
+    const input = await screen.findByDisplayValue("teams")
+    fireEvent.change(input, { target: { value: "oncall" } })
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    expect(putConfigMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        route: expect.objectContaining({ receiver: "oncall" }),
+        receivers: [
+          expect.objectContaining({ name: "oncall" }),
+        ],
+      }),
+    )
   })
 })
 

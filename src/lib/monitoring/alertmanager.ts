@@ -5,7 +5,7 @@ import type {
 } from "@/lib/api/monitoring"
 import { isDuration } from "@/lib/monitoring/duration"
 
-export type ReceiverType = "msteams" | "telegram" | "email" | "webhook"
+export type ReceiverType = "msteams" | "telegram" | "slack" | "email" | "webhook"
 
 export const RECEIVER_TYPES: { id: ReceiverType; label: string; description: string }[] = [
   {
@@ -17,6 +17,11 @@ export const RECEIVER_TYPES: { id: ReceiverType; label: string; description: str
     id: "telegram",
     label: "Telegram",
     description: "Send alerts to a linked private Telegram chat",
+  },
+  {
+    id: "slack",
+    label: "Slack",
+    description: "Send alerts to a channel in the connected Slack workspace",
   },
   {
     id: "email",
@@ -33,14 +38,41 @@ export const RECEIVER_TYPES: { id: ReceiverType; label: string; description: str
 export type ReceiverConfigKey =
   | "msteams_configs"
   | "telegram_configs"
+  | "slack_configs"
   | "email_configs"
   | "webhook_configs"
 
 export const RECEIVER_CONFIG_KEY: Record<ReceiverType, ReceiverConfigKey> = {
   msteams: "msteams_configs",
   telegram: "telegram_configs",
+  slack: "slack_configs",
   email: "email_configs",
   webhook: "webhook_configs",
+}
+
+/**
+ * Name of the receiver created for a linked Slack workspace. The name is
+ * the identity used to avoid adding it twice: once a receiver with this
+ * exact (trimmed) name exists, it is left as the user configured it.
+ */
+export const SLACK_BOT_RECEIVER_NAME = "kubehub-slack-bot"
+
+/**
+ * Return a config with the kubehub-slack-bot Slack receiver present,
+ * appending `{ name: SLACK_BOT_RECEIVER_NAME, slack_configs: [{}] }` when
+ * no receiver already has that name. The entry is intentionally empty of
+ * credentials: the backend strips `api_url`/`app_token` on save and
+ * injects the installed bot token as `app_token` when rendering for the
+ * distributor, so the user only supplies a channel. Returns the input
+ * unchanged when the receiver is already present.
+ */
+export function ensureSlackBotReceiver(config: AlertmanagerConfig): AlertmanagerConfig {
+  const receivers = config.receivers ?? []
+  if (receivers.some((r) => r.name?.trim() === SLACK_BOT_RECEIVER_NAME)) return config
+  return {
+    ...config,
+    receivers: [...receivers, { name: SLACK_BOT_RECEIVER_NAME, slack_configs: [{}] }],
+  }
 }
 
 export function receiverTypeLabel(type: ReceiverType): string {
@@ -111,15 +143,33 @@ export function normalizeRoute(route?: AlertmanagerRoute): AlertmanagerRoute {
   return { ...DEFAULT_ROUTE, ...(route ?? {}) }
 }
 
+/**
+ * Point the root route at an existing receiver. With exactly one receiver
+ * the root route is always that receiver (it receives all alerts); with
+ * several, a missing or dangling root falls back to the first named
+ * receiver so the route never points at a receiver that does not exist.
+ * A still-valid root in multi-receiver mode is left untouched, as is a
+ * config whose receivers are all unnamed (mid-rename in the editor).
+ */
+export function ensureRouteReceiver(config: AlertmanagerConfig): AlertmanagerConfig {
+  const receivers = config.receivers ?? []
+  const route = { ...(config.route ?? {}) }
+  const named = receivers.filter((r) => r.name?.trim())
+  if (receivers.length === 1 && named.length === 1) {
+    route.receiver = named[0].name?.trim()
+  } else if (receivers.length > 1) {
+    const current = route.receiver?.trim() ?? ""
+    if (!current || !receivers.some((r) => r.name?.trim() === current)) {
+      if (named.length > 0) route.receiver = named[0].name?.trim()
+    }
+  }
+  return { ...config, route, receivers }
+}
+
 export function normalizeConfig(config?: AlertmanagerConfig): AlertmanagerConfig {
   const receivers = (config?.receivers ?? []).map((r) => ({ ...r }))
   const route = normalizeRoute(config?.route)
-  // A route pointing at a receiver that no longer exists would be rejected by the
-  // API, so fall back to the first receiver when it dangles.
-  if (route.receiver && !receivers.some((r) => r.name === route.receiver) && receivers.length > 0) {
-    route.receiver = receivers[0].name
-  }
-  return { route, receivers }
+  return ensureRouteReceiver({ route, receivers })
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -154,8 +204,18 @@ export function sanitizeConfig(config: AlertmanagerConfig): AlertmanagerConfig {
         if (configs.length > 0) {
           next[key] = configs.map((config) => {
             const cleaned = compact(config)
-            // The bot is configured server-side; a token must never be sent.
+            // The bots are configured server-side; a token must never be sent.
+            // (The backend strips these on save too and injects the installed
+            // Slack token as app_token/channel credentials when rendering.)
             if (type.id === "telegram") delete cleaned.bot_token
+            if (type.id === "slack") {
+              delete cleaned.api_url
+              delete cleaned.api_url_file
+              delete cleaned.app_token
+              delete cleaned.app_token_file
+              delete cleaned.bot_token
+              delete cleaned.bot_token_file
+            }
             return cleaned
           }) as never
         } else {
@@ -172,12 +232,29 @@ export function sanitizeConfig(config: AlertmanagerConfig): AlertmanagerConfig {
   if (isEmptyValue(route.receiver)) delete route.receiver
   if (!route.group_by || route.group_by.length === 0) delete route.group_by
 
-  return { route, receivers }
+  // A single surviving receiver receives all alerts, so the root route is
+  // pointed at it on save instead of trapping the user in a validation
+  // error; with several receivers a missing/dangling root falls back to
+  // the first receiver.
+  return ensureRouteReceiver({ route, receivers })
 }
 
 export type ConfigErrors = Record<string, string>
 
-export function validateConfig(config: AlertmanagerConfig): ConfigErrors {
+export interface ValidateConfigOptions {
+  /**
+   * Whether Slack is installed (linked) for this tenant, from
+   * `slack_installed` in the config envelope. `undefined` means unknown
+   * (status still loading, or a caller that does not know): Slack entries
+   * are then judged on their channel alone. `false` rejects every Slack
+   * entry, mirroring how an unlinked Telegram entry (no server-injected
+   * chat_id) cannot save — without an installed bot token the backend
+   * has no credential to inject and delivery would fail.
+   */
+  slackInstalled?: boolean
+}
+
+export function validateConfig(config: AlertmanagerConfig, options: ValidateConfigOptions = {}): ConfigErrors {
   const errors: ConfigErrors = {}
   const receivers = config.receivers ?? []
 
@@ -214,6 +291,20 @@ export function validateConfig(config: AlertmanagerConfig): ConfigErrors {
               errors[`${base}.chat_id`] = "Telegram is not linked — link Telegram to finish setup"
             }
             break
+          case "slack": {
+            // Slack is linked server-side (see the Slack section); the
+            // backend injects the installed bot token and strips any
+            // credential fields, keeping only the user-supplied channel.
+            // An entry with no channel has no destination, and any entry
+            // is undeliverable while Slack is not installed.
+            const channel = (entry.channel as string) ?? ""
+            if (options.slackInstalled === false) {
+              errors[`${base}.channel`] = "Slack is not connected — connect Slack to finish setup"
+            } else if (!channel.trim()) {
+              errors[`${base}.channel`] = "A Slack channel is required"
+            }
+            break
+          }
           case "email": {
             const to = (entry.to as string) ?? ""
             if (!isEmail(to)) {
@@ -239,7 +330,9 @@ export function validateConfig(config: AlertmanagerConfig): ConfigErrors {
   }
 
   const routeReceiver = config.route?.receiver
-  if (routeReceiver && !receivers.some((r) => r.name === routeReceiver)) {
+  // With exactly one receiver the root route is auto-pointed at it on
+  // save (sanitizeConfig), so a stale value here must not trap the user.
+  if (receivers.length !== 1 && routeReceiver && !receivers.some((r) => r.name === routeReceiver)) {
     errors["route.receiver"] = "Route must point at an existing receiver"
   }
 

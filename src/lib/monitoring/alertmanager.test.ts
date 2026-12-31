@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
+  SLACK_BOT_RECEIVER_NAME,
   emptyReceiver,
+  ensureRouteReceiver,
+  ensureSlackBotReceiver,
   getReceiverConfigs,
   normalizeConfig,
   parseGroupBy,
@@ -28,6 +31,12 @@ describe("receiverTypes", () => {
     expect(receiverTypes(receiver)).toEqual(["telegram", "webhook"])
   })
 
+  it("includes slack", () => {
+    const receiver = withReceiverConfigs({ name: "r" }, "slack", [{ channel: "#alerts" }])
+    expect(receiverTypes(receiver)).toEqual(["slack"])
+    expect(getReceiverConfigs(receiver, "slack")).toEqual([{ channel: "#alerts" }])
+  })
+
   it("is empty for an untyped receiver", () => {
     expect(receiverTypes({ name: "r" })).toEqual([])
   })
@@ -39,6 +48,69 @@ describe("emptyReceiver", () => {
     expect(receiver.name).toBe("t")
     expect(getReceiverConfigs(receiver, "telegram")).toEqual([{}])
     expect(receiverTypes(receiver)).toEqual(["telegram"])
+  })
+
+  it("creates an empty slack config with no credential fields", () => {
+    const receiver = emptyReceiver("slack", SLACK_BOT_RECEIVER_NAME)
+    expect(receiver.name).toBe("kubehub-slack-bot")
+    expect(getReceiverConfigs(receiver, "slack")).toEqual([{}])
+    expect(receiverTypes(receiver)).toEqual(["slack"])
+  })
+})
+
+describe("ensureSlackBotReceiver", () => {
+  it("appends kubehub-slack-bot with a single empty slack config", () => {
+    const config = ensureSlackBotReceiver(baseConfig())
+    expect(config.receivers?.map((r) => r.name)).toEqual(["teams", "kubehub-slack-bot"])
+    expect(config.receivers?.[1].slack_configs).toEqual([{}])
+  })
+
+  it("adds it to an empty config", () => {
+    const config = ensureSlackBotReceiver({ route: {}, receivers: [] })
+    expect(config.receivers).toEqual([{ name: "kubehub-slack-bot", slack_configs: [{}] }])
+  })
+
+  it("is idempotent and never duplicates an existing kubehub-slack-bot", () => {
+    const once = ensureSlackBotReceiver(baseConfig())
+    const twice = ensureSlackBotReceiver(once)
+    expect(twice).toBe(once)
+    expect(twice.receivers?.filter((r) => r.name === "kubehub-slack-bot")).toHaveLength(1)
+  })
+
+  it("leaves an existing kubehub-slack-bot receiver exactly as configured", () => {
+    const existing: AlertmanagerConfig = {
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [{ name: " kubehub-slack-bot ", slack_configs: [{ channel: "#ops" }] }],
+    }
+    expect(ensureSlackBotReceiver(existing)).toBe(existing)
+  })
+})
+
+describe("ensureRouteReceiver", () => {
+  it("points the root at the sole receiver", () => {
+    const config = ensureRouteReceiver({ route: { receiver: "gone" }, receivers: [{ name: "only" }] })
+    expect(config.route.receiver).toBe("only")
+  })
+
+  it("fills an empty root at the sole receiver", () => {
+    const config = ensureRouteReceiver({ route: {}, receivers: [{ name: "only" }] })
+    expect(config.route.receiver).toBe("only")
+  })
+
+  it("falls back to the first receiver when the root dangles with several receivers", () => {
+    const config = ensureRouteReceiver({
+      route: { receiver: "gone" },
+      receivers: [{ name: "first" }, { name: "second" }],
+    })
+    expect(config.route.receiver).toBe("first")
+  })
+
+  it("leaves a valid root alone with several receivers", () => {
+    const config = ensureRouteReceiver({
+      route: { receiver: "second" },
+      receivers: [{ name: "first" }, { name: "second" }],
+    })
+    expect(config.route.receiver).toBe("second")
   })
 })
 
@@ -107,9 +179,46 @@ describe("sanitizeConfig", () => {
     expect(config.receivers?.[0].name).toBe("teams")
   })
 
-  it("removes an unset route receiver", () => {
+  it("points an unset route at the sole receiver instead of leaving it unset", () => {
     const config = sanitizeConfig({ ...baseConfig(), route: { receiver: "   " } })
-    expect(config.route.receiver).toBeUndefined()
+    expect(config.route.receiver).toBe("teams")
+  })
+
+  it("points a stale route at the sole surviving receiver", () => {
+    const config = sanitizeConfig({ ...baseConfig(), route: { receiver: "gone" } })
+    expect(config.route.receiver).toBe("teams")
+    expect(validateConfig(config)).toEqual({})
+  })
+
+  it("keeps a valid route with several receivers and repairs a dangling one to the first", () => {
+    const receivers = [
+      { name: "first", webhook_configs: [{ url: "https://x.io" }] },
+      { name: "second", webhook_configs: [{ url: "https://y.io" }] },
+    ]
+    expect(sanitizeConfig({ route: { receiver: "second" }, receivers }).route.receiver).toBe("second")
+    expect(sanitizeConfig({ route: { receiver: "gone" }, receivers }).route.receiver).toBe("first")
+    expect(sanitizeConfig({ route: {}, receivers }).route.receiver).toBe("first")
+  })
+
+  it("keeps only a slack channel and send_resolved, stripping every credential field", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [
+        {
+          name: "kubehub-slack-bot",
+          slack_configs: [
+            {
+              channel: "#alerts",
+              send_resolved: false,
+              api_url: "https://hooks.slack.com/services/secret",
+              app_token: "xoxb-secret",
+            },
+          ],
+        },
+      ],
+    } as unknown as AlertmanagerConfig)
+    expect(config.receivers?.[0].slack_configs).toEqual([{ channel: "#alerts", send_resolved: false }])
+    expect(config.route.receiver).toBe("kubehub-slack-bot")
   })
 })
 
@@ -174,6 +283,62 @@ describe("validateConfig", () => {
     expect(config.receivers?.[0].telegram_configs).toEqual([{ chat_id: 123 }])
   })
 
+  it("accepts a slack config with a channel when slack is installed", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "kubehub-slack-bot", slack_configs: [{ channel: "#alerts" }] }],
+    })
+    expect(validateConfig(config, { slackInstalled: true })).toEqual({})
+  })
+
+  it("accepts a slack config with a channel when installation state is unknown", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "s", slack_configs: [{ channel: "#alerts" }] }],
+    })
+    expect(validateConfig(config)).toEqual({})
+  })
+
+  it("rejects a slack config when slack is not installed, even with a channel", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "s", slack_configs: [{ channel: "#alerts" }] }],
+    })
+    expect(validateConfig(config, { slackInstalled: false })["receivers.0.slack.0.channel"]).toMatch(
+      /not connected/i,
+    )
+  })
+
+  it("rejects an empty slack entry with no channel when slack is installed", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "kubehub-slack-bot", slack_configs: [{}] }],
+    })
+    // The auto-added receiver survives sanitizing (so it is shown for
+    // configuration) but cannot save until a channel is set.
+    expect(config.receivers).toEqual([{ name: "kubehub-slack-bot", slack_configs: [{}] }])
+    expect(validateConfig(config, { slackInstalled: true })["receivers.0.slack.0.channel"]).toBeTruthy()
+  })
+
+  it("rejects a whitespace-only slack channel", () => {
+    const config = sanitizeConfig({
+      route: {},
+      receivers: [{ name: "s", slack_configs: [{ channel: "   " }] }],
+    })
+    expect(validateConfig(config, { slackInstalled: true })["receivers.0.slack.0.channel"]).toBeTruthy()
+  })
+
+  it("does not trap a single receiver with a stale route receiver", () => {
+    const config = sanitizeConfig({
+      route: { receiver: "gone" },
+      receivers: [{ name: "only", webhook_configs: [{ url: "https://x.io" }] }],
+    })
+    expect(config.route.receiver).toBe("only")
+    expect(validateConfig(config)).toEqual({})
+    // Even unsanitized, a sole receiver is auto-pointed on save.
+    expect(validateConfig({ route: { receiver: "gone" }, receivers: config.receivers })["route.receiver"]).toBeUndefined()
+  })
+
   it("rejects an invalid email address", () => {
     const config = sanitizeConfig({ route: {}, receivers: [{ name: "e", email_configs: [{ to: "not-an-email" }] }] })
     expect(validateConfig(config)["receivers.0.email.0.to"]).toBeTruthy()
@@ -197,8 +362,14 @@ describe("validateConfig", () => {
     expect(validateConfig(config)).toEqual({})
   })
 
-  it("rejects a route pointing at a missing receiver", () => {
-    const config = sanitizeConfig({ ...baseConfig(), route: { receiver: "ghost" }, receivers: [{ name: "teams", msteams_configs: [{ webhook_url: "https://x.io" }] }] })
+  it("rejects a route pointing at a missing receiver when several receivers are present", () => {
+    const config: AlertmanagerConfig = {
+      route: { receiver: "ghost" },
+      receivers: [
+        { name: "teams", msteams_configs: [{ webhook_url: "https://x.io" }] },
+        { name: "mail", email_configs: [{ to: "oncall@example.com" }] },
+      ],
+    }
     expect(validateConfig(config)["route.receiver"]).toBeTruthy()
   })
 })
