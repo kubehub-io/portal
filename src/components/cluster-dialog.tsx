@@ -48,6 +48,8 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
   const [cni, setCni] = useState(mode === "edit" && cluster ? cluster.spec.network?.cni ?? "cilium" : "cilium")
   const [cnpgEnabled, setCnpgEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("cnpg") === true : false)
   const [agentSandboxEnabled, setAgentSandboxEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("agent-sandbox") === true : false)
+  const [valkeyEnabled, setValkeyEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("valkey") === true : false)
+  const [certManagerEnabled, setCertManagerEnabled] = useState(mode === "edit" && cluster ? cluster.spec.managedControllerProfile?.enabledControllers?.includes("cert-manager") === true : false)
   const [agentProfileEnabled, setAgentProfileEnabled] = useState(mode === "edit" && cluster ? cluster.spec.agentProfile?.enabled === true : false)
   // Only write agentProfile on update when the user changed it; an untouched
   // checkbox backed by stale data must not overwrite the stored value.
@@ -69,6 +71,8 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
       "fluxcd",
       ...(cnpgEnabled ? ["cnpg"] : []),
       ...(agentSandboxEnabled ? ["agent-sandbox"] : []),
+      ...(valkeyEnabled ? ["valkey"] : []),
+      ...(certManagerEnabled ? ["cert-manager"] : []),
     ]
     try {
       if (mode === "create") {
@@ -311,6 +315,34 @@ export function ClusterDialog({ mode, open, onOpenChange, cluster }: ClusterDial
                   </a>{" "}
                   <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
                   — provides sandboxed environments for agents.
+                </Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="valkeyEnabled"
+                  checked={valkeyEnabled}
+                  onCheckedChange={(v) => setValkeyEnabled(v === true)}
+                />
+                <Label htmlFor="valkeyEnabled" className="cursor-pointer text-sm">
+                  <a href="https://valkey.io/" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                    Valkey
+                  </a>{" "}
+                  <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
+                  — high-performance in-memory key/value data store.
+                </Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="certManagerEnabled"
+                  checked={certManagerEnabled}
+                  onCheckedChange={(v) => setCertManagerEnabled(v === true)}
+                />
+                <Label htmlFor="certManagerEnabled" className="cursor-pointer text-sm">
+                  <a href="https://cert-manager.io/" target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+                    cert-manager
+                  </a>{" "}
+                  <Badge variant="warning" className="ml-1 align-middle text-[10px]">Beta</Badge>
+                  — issues and renews TLS certificates.
                 </Label>
               </div>
               <div className="flex items-center gap-2">
