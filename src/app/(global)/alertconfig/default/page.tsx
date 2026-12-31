@@ -1,8 +1,9 @@
 "use client"
 
+import { Suspense } from "react"
 import Link from "next/link"
 import { NotificationSettingsForm } from "@/components/monitoring/notification-settings-form"
-import { ChevronLeft } from "lucide-react"
+import { ChevronLeft, Loader2 } from "lucide-react"
 
 export default function AlertConfigDetailPage() {
   const name = "default"
@@ -21,7 +22,15 @@ export default function AlertConfigDetailPage() {
         <p className="text-muted-foreground">Routing and receivers for firing alerts</p>
       </div>
 
-      <NotificationSettingsForm />
+      <Suspense
+        fallback={
+          <div className="flex items-center justify-center rounded-md border py-16">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        }
+      >
+        <NotificationSettingsForm />
+      </Suspense>
     </div>
   )
 }

@@ -443,3 +443,31 @@ export async function createTelegramUnlink(): Promise<TelegramUnlinkResponse> {
   const res = await monitoringFetch(`/integrations/telegram/unlink`, { method: "POST" })
   return (await res.json()) as TelegramUnlinkResponse
 }
+
+// ── Slack linking ──────────────────────────────────────────
+
+/** Response from `GET /integrations/slack/start?format=json`. */
+export interface SlackConnectStart {
+  url: string
+  expires_at: string
+}
+
+/**
+ * Start Slack OAuth onboarding for this tenant. No tenant/cluster params are
+ * sent: the tenant is taken from the JWT server-side. `returnTo` is the Portal
+ * page (Portal origin + `/alertconfig/default`) the browser returns to after
+ * consent; the server validates it before creating any OAuth state. The
+ * returned `url` is opened in a new tab by the caller. No Slack tokens ever
+ * reach the Portal: the callback stores them server-side only.
+ */
+export async function startSlackConnect(returnTo: string): Promise<SlackConnectStart> {
+  const search = new URLSearchParams({ format: "json", return_to: returnTo })
+  const res = await monitoringFetch(`/integrations/slack/start?${search.toString()}`)
+  return (await res.json()) as SlackConnectStart
+}
+
+/** Whether this tenant has Slack installed for alerts. */
+export async function getSlackInstalled(): Promise<boolean> {
+  const envelope = await getAlertmanagerEnvelope()
+  return envelope.slack_installed === true
+}

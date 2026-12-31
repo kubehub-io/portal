@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useId, useState } from "react"
+import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -16,6 +18,8 @@ import {
 import {
   useAlertmanagerConfig,
   useSaveAlertmanagerConfig,
+  useSlackInstalled,
+  useStartSlackConnect,
   useTelegramLinked,
   useUnlinkTelegram,
 } from "@/hooks/use-monitoring"
@@ -46,7 +50,7 @@ import {
   type ReceiverType,
 } from "@/lib/monitoring/alertmanager"
 import type { AlertmanagerConfig, AlertmanagerReceiver, AlertmanagerRoute } from "@/lib/api/monitoring"
-import { Loader2, Plus, RotateCcw, Save, Trash2, X } from "lucide-react"
+import { AlertTriangle, CheckCircle, Loader2, Plus, RotateCcw, Save, Trash2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 type Entry = Record<string, unknown>
@@ -385,23 +389,141 @@ function AddReceiverTypeMenu({
   )
 }
 
+// ── Slack landing ────────────────────────────────────────
+
+/** Friendly copy for each Slack OAuth callback error code (`?slack=error=<code>`). */
+const SLACK_CONNECT_ERROR_MESSAGES: Record<string, string> = {
+  denied:
+    "Slack connection was cancelled — consent was declined in Slack. You can try connecting again when you are ready.",
+  missing_code:
+    "Slack did not return an authorization code, so the connection was not completed. Please try connecting again.",
+  exchange_failed:
+    "Slack could not finish the connection because the authorization exchange failed. Please try connecting again.",
+  store_failed:
+    "Slack authorized the app, but the connection could not be saved. Please try connecting again.",
+}
+
+export function slackConnectErrorMessage(code: string): string {
+  return SLACK_CONNECT_ERROR_MESSAGES[code] ?? "Slack connection failed. Please try connecting again."
+}
+
+type SlackLandingBanner = { kind: "success" } | { kind: "error"; code: string }
+
+/**
+ * Parse the Slack OAuth landing flag: `?slack=connected` on success or
+ * `?slack=error=<code>` on failure (the `error` param form is also accepted).
+ */
+function parseSlackLanding(slack: string | null, errorParam: string | null): SlackLandingBanner | null {
+  if (!slack) return null
+  if (slack === "connected") return { kind: "success" }
+  if (slack.startsWith("error=")) return { kind: "error", code: slack.slice("error=".length) }
+  if (slack === "error") return { kind: "error", code: errorParam ?? "" }
+  return null
+}
+
+function SlackLandingBannerView({
+  banner,
+  onDismiss,
+}: {
+  banner: SlackLandingBanner
+  onDismiss: () => void
+}) {
+  const isSuccess = banner.kind === "success"
+  return (
+    <div
+      role={isSuccess ? "status" : "alert"}
+      className={cn(
+        "flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
+        isSuccess
+          ? "border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400"
+          : "border-destructive/50 bg-destructive/10 text-destructive",
+      )}
+    >
+      {isSuccess ? (
+        <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
+      ) : (
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+      )}
+      <p className="min-w-0 flex-1">
+        {isSuccess
+          ? "Slack connected. Alerts can now be sent to your Slack workspace."
+          : slackConnectErrorMessage(banner.code)}
+      </p>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-6 w-6 shrink-0"
+        onClick={onDismiss}
+        aria-label="Dismiss Slack message"
+      >
+        <X className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  )
+}
+
 // ── form ─────────────────────────────────────────────────
 
 export function NotificationSettingsForm() {
   const query = useAlertmanagerConfig()
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
+  // Slack OAuth lands back here with ?slack=connected or ?slack=error=<code>.
+  // Read the landing flag once on mount (later param changes are only the
+  // strip below); the banner lives in this wrapper (not the keyed editor) so
+  // it survives the refetch-driven remount of the editor.
+  const [slackBanner, setSlackBanner] = useState<SlackLandingBanner | null>(() =>
+    parseSlackLanding(searchParams.get("slack"), searchParams.get("error")),
+  )
+  const slackHandled = useRef(slackBanner !== null)
+  const slackStripped = useRef(false)
+  const slackRefetched = useRef(false)
+
+  // Strip the landing flag so a refresh does not show the banner again.
+  useEffect(() => {
+    if (!slackHandled.current || slackStripped.current) return
+    slackStripped.current = true
+    const next = new URLSearchParams(searchParams.toString())
+    next.delete("slack")
+    if (searchParams.get("slack") === "error") next.delete("error")
+    const qs = next.toString()
+    router.replace(`${pathname ?? "/alertconfig/default"}${qs ? `?${qs}` : ""}`, { scroll: false })
+  }, [pathname, router, searchParams])
+
+  // Refetch once the initial fetch has settled (invalidating mid-fetch would
+  // be deduped against it) so slack_installed reflects the OAuth outcome even
+  // when landing via in-app navigation with a warm cache.
+  useEffect(() => {
+    if (!slackHandled.current || slackRefetched.current || query.isFetching) return
+    slackRefetched.current = true
+    void query.refetch()
+    void queryClient.invalidateQueries({ queryKey: ["monitoring", "slack-installed"] })
+  }, [query, queryClient])
+
+  const banner = slackBanner ? (
+    <SlackLandingBannerView banner={slackBanner} onDismiss={() => setSlackBanner(null)} />
+  ) : null
 
   if (query.isLoading) {
     return (
-      <div className="flex items-center justify-center rounded-md border py-16">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <div className="space-y-6">
+        {banner}
+        <div className="flex items-center justify-center rounded-md border py-16">
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </div>
       </div>
     )
   }
 
   if (query.isError || !query.data) {
     return (
-      <div className="rounded-md border border-destructive/50 p-4 text-sm text-destructive">
-        Failed to load notification settings: {query.error?.message ?? "no data"}
+      <div className="space-y-6">
+        {banner}
+        <div className="rounded-md border border-destructive/50 p-4 text-sm text-destructive">
+          Failed to load notification settings: {query.error?.message ?? "no data"}
+        </div>
       </div>
     )
   }
@@ -409,11 +531,14 @@ export function NotificationSettingsForm() {
   // Keyed on the fetched version so a refetch (including the one after a save)
   // resets the draft instead of needing an effect to push data into state.
   return (
-    <ConfigEditor
-      key={query.dataUpdatedAt}
-      initial={query.data}
-      onSaved={query.refetch}
-    />
+    <div className="space-y-6">
+      {banner}
+      <ConfigEditor
+        key={query.dataUpdatedAt}
+        initial={query.data}
+        onSaved={query.refetch}
+      />
+    </div>
   )
 }
 
@@ -435,6 +560,28 @@ function ConfigEditor({
   const unlinkTelegram = useUnlinkTelegram()
   const [linkDialogOpen, setLinkDialogOpen] = useState(false)
   const [unlinkDialogOpen, setUnlinkDialogOpen] = useState(false)
+  const slackInstalledQuery = useSlackInstalled({ enabled: true })
+  const slackInstalled = slackInstalledQuery.data === true
+  const startSlackConnect = useStartSlackConnect()
+  const [slackConnectError, setSlackConnectError] = useState<string | null>(null)
+
+  const handleConnectSlack = () => {
+    setSlackConnectError(null)
+    const returnTo = `${window.location.origin}/alertconfig/default`
+    startSlackConnect.mutate(returnTo, {
+      onSuccess: (start) => {
+        const opened = window.open(start.url, "_blank", "noopener,noreferrer")
+        if (!opened) {
+          setSlackConnectError(
+            "Could not open the Slack authorization window. Please allow pop-ups for this site, then try again.",
+          )
+        }
+      },
+      onError: () => {
+        setSlackConnectError("Couldn't start Slack connection. Please try again.")
+      },
+    })
+  }
 
   const update = useCallback((mutate: (current: AlertmanagerConfig) => AlertmanagerConfig) => {
     setDraft(mutate)
@@ -527,6 +674,45 @@ function ConfigEditor({
               </Button>
             )}
           </div>
+        </div>
+      </section>
+
+      <section className="space-y-3 rounded-md border p-4">
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold">Slack</h3>
+              {slackInstalledQuery.isLoading ? (
+                <Badge variant="outline">Checking…</Badge>
+              ) : slackInstalled ? (
+                <Badge variant="success">Connected</Badge>
+              ) : (
+                <Badge variant="secondary">Not connected</Badge>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {slackInstalled
+                ? "Slack is connected for this workspace, and alerts can be sent there."
+                : "Connect your Slack workspace to receive alerts there. You will approve access in Slack, then return here automatically."}
+            </p>
+            {slackConnectError && (
+              <p role="alert" className="mt-2 text-xs text-destructive">
+                {slackConnectError}
+              </p>
+            )}
+          </div>
+          {!slackInstalled && (
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                onClick={handleConnectSlack}
+                disabled={slackInstalledQuery.isLoading || startSlackConnect.isPending}
+              >
+                {startSlackConnect.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Connect Slack
+              </Button>
+            </div>
+          )}
         </div>
       </section>
 

@@ -31,6 +31,8 @@ import {
   putAlertmanagerConfig,
   putRules,
   silenceForAlert,
+  startSlackConnect,
+  getSlackInstalled,
   type Alert,
 } from "@/lib/api/monitoring"
 
@@ -426,5 +428,43 @@ describe("telegram linking", () => {
       "/alertmanager/api/v2/alerts",
       { cache: "no-store" },
     )
+  })
+})
+
+describe("slack linking", () => {
+  it("starts Slack connect with format=json and return_to on the configured base, with no tenant/cluster params", async () => {
+    const start = {
+      url: "https://slack.com/oauth/v2/authorize?state=nonce-1",
+      expires_at: "2026-12-31T11:00:00Z",
+    }
+    authFetchAtMock.mockResolvedValue(jsonResponse(start))
+
+    await expect(
+      startSlackConnect("https://portal.example.test/alertconfig/default"),
+    ).resolves.toEqual(start)
+    expect(authFetchAtMock).toHaveBeenCalledWith(
+      "https://alertmanager.example.test",
+      "/integrations/slack/start?format=json&return_to=https%3A%2F%2Fportal.example.test%2Falertconfig%2Fdefault",
+      {},
+    )
+    const path = authFetchAtMock.mock.calls[0][1] as string
+    expect(path).not.toContain("tenant")
+    expect(path).not.toContain("cluster")
+  })
+
+  it("reads slack_installed from the config envelope", async () => {
+    authFetchAtMock.mockResolvedValue(
+      jsonResponse({ alertmanager_config: { route: {} }, slack_installed: true }),
+    )
+    await expect(getSlackInstalled()).resolves.toBe(true)
+    expect(authFetchAtMock.mock.calls[0][1]).toBe("/alertmanager/api/v1/alerts")
+
+    authFetchAtMock.mockResolvedValue(
+      jsonResponse({ alertmanager_config: { route: {} }, slack_installed: false }),
+    )
+    await expect(getSlackInstalled()).resolves.toBe(false)
+
+    authFetchAtMock.mockResolvedValue(jsonResponse({ alertmanager_config: { route: {} } }))
+    await expect(getSlackInstalled()).resolves.toBe(false)
   })
 })
