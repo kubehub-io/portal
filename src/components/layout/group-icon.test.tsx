@@ -10,6 +10,16 @@ describe("GroupIcon", () => {
     expect(img?.getAttribute("src")).toContain("flux")
   })
 
+  it("renders the system logo for the cert-manager and valkey groups", () => {
+    const certManager = render(<GroupIcon id="cert-manager" />)
+    expect(certManager.container.querySelector("img")?.getAttribute("alt")).toBe("cert-manager")
+    expect(certManager.container.querySelector("img")?.getAttribute("src")).toContain("cert-manager")
+
+    const valkey = render(<GroupIcon id="valkey" />)
+    expect(valkey.container.querySelector("img")?.getAttribute("alt")).toBe("Valkey")
+    expect(valkey.container.querySelector("img")?.getAttribute("src")).toContain("valkey")
+  })
+
   it("renders a lucide glyph for sidebar groups", () => {
     const { container } = render(<GroupIcon id="workloads" />)
     expect(container.querySelector("img")).toBeNull()

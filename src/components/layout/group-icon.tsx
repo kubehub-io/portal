@@ -18,6 +18,7 @@ import type { GroupIconId, SystemIconId } from "@/lib/group-icon"
 import fluxIcon from "@/assets/system-icons/flux.svg"
 import cnpgIcon from "@/assets/system-icons/cnpg.svg"
 import certManagerIcon from "@/assets/system-icons/cert-manager.svg"
+import valkeyIcon from "@/assets/system-icons/valkey.svg"
 import agentSandboxIcon from "@/assets/system-icons/agent-sandbox.svg"
 
 const LUCIDE_GROUP_ICONS: Record<string, LucideIcon> = {
@@ -39,6 +40,7 @@ const SYSTEM_GROUP_ICONS: Record<string, typeof fluxIcon> = {
   fluxcd: fluxIcon,
   cnpg: cnpgIcon,
   "cert-manager": certManagerIcon,
+  valkey: valkeyIcon,
   "agent-sandbox": agentSandboxIcon,
   sandbox: agentSandboxIcon,
   postgres: cnpgIcon,
@@ -48,6 +50,7 @@ const SYSTEM_ALT: Record<string, string> = {
   fluxcd: "Flux",
   cnpg: "CloudNativePG",
   "cert-manager": "cert-manager",
+  valkey: "Valkey",
   "agent-sandbox": "Agent Sandbox",
   sandbox: "Agent Sandbox",
   postgres: "CloudNativePG",

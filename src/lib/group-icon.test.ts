@@ -11,6 +11,8 @@ describe("systemIconIdForApiGroup", () => {
     expect(systemIconIdForApiGroup("extensions.agents.x-k8s.io")).toBe("agent-sandbox")
     expect(systemIconIdForApiGroup("cert-manager.io")).toBe("cert-manager")
     expect(systemIconIdForApiGroup("acme.cert-manager.io")).toBe("cert-manager")
+    expect(systemIconIdForApiGroup("valkey.io")).toBe("valkey")
+    expect(systemIconIdForApiGroup("cache.valkey.io")).toBe("valkey")
   })
 
   it("maps discovered API groups to the sidebar group that lists them", () => {
@@ -35,6 +37,7 @@ describe("systemIconIdForApiGroup", () => {
     expect(systemIconIdForApiGroup("")).toBeUndefined()
     expect(systemIconIdForApiGroup(undefined)).toBeUndefined()
     expect(systemIconIdForApiGroup("notfluxcd.io")).toBeUndefined()
+    expect(systemIconIdForApiGroup("fakevalkey.io")).toBeUndefined()
     expect(systemIconIdForApiGroup("fakecnpg.io")).toBeUndefined()
     expect(systemIconIdForApiGroup("fakeagents.x-k8s.io")).toBeUndefined()
   })

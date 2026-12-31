@@ -13,6 +13,7 @@ export const COMPONENT_LINKS: Record<string, string> = {
   kubeProxy: "https://github.com/kubernetes/kube-proxy",
   "kube-proxy": "https://github.com/kubernetes/kube-proxy",
   "cert-manager": "https://cert-manager.io",
+  valkey: "https://valkey.io",
   cilium: "https://cilium.io",
   flannel: "https://github.com/flannel-io/flannel",
   coredns: "https://coredns.io",

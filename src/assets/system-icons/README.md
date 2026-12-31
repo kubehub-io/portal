@@ -10,6 +10,9 @@ catalog, Custom Resources picker):
   <https://github.com/cncf/artwork/tree/main/projects/cloudnativepg>
 - `cert-manager.svg` — cert-manager logo, `cert-manager/cert-manager`
   `logo/` directory: <https://github.com/cert-manager/cert-manager/tree/master/logo>
+- `valkey.svg` — Valkey mark (color), `valkey-io/assets`
+  `Valkey Branding/logo svgs/valkey-mark-color.svg`:
+  <https://github.com/valkey-io/assets>
 - `agent-sandbox.svg` — Agent Sandbox color logo, `kubernetes-sigs/agent-sandbox`
   `site/assets/icons/color_logo.svg` (the white `logo.svg` variant is
   invisible on light backgrounds)
