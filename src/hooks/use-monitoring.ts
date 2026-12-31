@@ -159,3 +159,24 @@ export function useUnlinkTelegram() {
 
 /** Alias matching the API function name. */
 export const useCreateTelegramUnlink = useUnlinkTelegram
+
+export function useStartSlackConnect() {
+  return useMutation({
+    mutationFn: (returnTo: string) => monitoring.startSlackConnect(returnTo),
+  })
+}
+
+/**
+ * Whether Slack is installed for this tenant. One-off status read (no polling):
+ * the OAuth callback lands back on the Portal page, which invalidates this
+ * query so the fresh state is refetched on landing.
+ */
+export function useSlackInstalled(options?: { enabled?: boolean }) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  return useQuery({
+    queryKey: ["monitoring", "slack-installed"],
+    queryFn: () => monitoring.getSlackInstalled(),
+    enabled: (options?.enabled ?? true) && isAuthenticated,
+    retry: 1,
+  })
+}

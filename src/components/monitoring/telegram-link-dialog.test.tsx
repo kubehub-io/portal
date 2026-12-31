@@ -6,12 +6,25 @@ import {
   createTelegramLink,
   createTelegramUnlink,
   getAlertmanagerConfig,
+  getSlackInstalled,
   getTelegramLinked,
+  startSlackConnect,
   type TelegramLink,
 } from "@/lib/api/monitoring"
 import { useAuthStore } from "@/stores/auth-store"
 import { TelegramLinkDialog } from "@/components/monitoring/telegram-link-dialog"
 import { NotificationSettingsForm } from "@/components/monitoring/notification-settings-form"
+
+const navMocks = vi.hoisted(() => ({
+  replace: vi.fn(),
+  search: "",
+}))
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: navMocks.replace }),
+  usePathname: () => "/alertconfig/default",
+  useSearchParams: () => new URLSearchParams(navMocks.search),
+}))
 
 vi.mock("@/lib/api/monitoring", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/monitoring")>()),
@@ -19,12 +32,16 @@ vi.mock("@/lib/api/monitoring", async (importOriginal) => ({
   createTelegramUnlink: vi.fn(),
   getTelegramLinked: vi.fn(),
   getAlertmanagerConfig: vi.fn(),
+  getSlackInstalled: vi.fn(),
+  startSlackConnect: vi.fn(),
 }))
 
 const createLinkMock = vi.mocked(createTelegramLink)
 const createUnlinkMock = vi.mocked(createTelegramUnlink)
 const getLinkedMock = vi.mocked(getTelegramLinked)
 const getConfigMock = vi.mocked(getAlertmanagerConfig)
+const getSlackInstalledMock = vi.mocked(getSlackInstalled)
+const startSlackConnectMock = vi.mocked(startSlackConnect)
 
 const CODE = "0123456789abcdef0123456789abcdef"
 
@@ -53,8 +70,13 @@ beforeEach(() => {
   createUnlinkMock.mockReset()
   getLinkedMock.mockReset()
   getConfigMock.mockReset()
+  getSlackInstalledMock.mockReset()
+  startSlackConnectMock.mockReset()
+  navMocks.replace.mockReset()
+  navMocks.search = ""
   useAuthStore.setState({ accessToken: "token", isAuthenticated: true, clearTokens: () => {} })
   getLinkedMock.mockResolvedValue(false)
+  getSlackInstalledMock.mockResolvedValue(false)
   Object.defineProperty(window.navigator, "clipboard", {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
     configurable: true,
