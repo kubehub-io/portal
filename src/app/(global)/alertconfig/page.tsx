@@ -5,14 +5,23 @@ import { useAlertmanagerConfig } from "@/hooks/use-monitoring"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
-import { receiverTypeLabel, receiverTypes } from "@/lib/monitoring/alertmanager"
+import {
+  receiverTypeLabel,
+  receiverTypes,
+  stripTelegramFromSlackBotReceiver,
+} from "@/lib/monitoring/alertmanager"
 import { ChevronRight, Loader2 } from "lucide-react"
 
 function ConfigRow() {
   const query = useAlertmanagerConfig()
   const name = "default"
   const receivers = query.data?.receivers ?? []
-  const types = Array.from(new Set(receivers.flatMap((r) => receiverTypes(r))))
+  // Display types from the same cleaned shape the editor seeds: the
+  // served config may carry a backend-injected Telegram entry on the
+  // root kubehub-slack-bot receiver, which is not a real destination.
+  const cleanedReceivers =
+    stripTelegramFromSlackBotReceiver({ route: {}, receivers }).receivers ?? receivers
+  const types = Array.from(new Set(cleanedReceivers.flatMap((r) => receiverTypes(r))))
 
   return (
     <TableRow>

@@ -348,6 +348,18 @@ export interface EmailConfig {
   send_resolved?: boolean
 }
 
+/**
+ * Slack destination as exposed by the monitoring API
+ * (`slack_configs` in swagger/monitoring-v202612.yaml): only `channel` and
+ * `send_resolved` are user-visible. The bot/app token is stored server-side
+ * from the Slack OAuth installation and injected by the backend on the
+ * distributor render, so no token/api_url field belongs here.
+ */
+export interface SlackConfig {
+  channel?: string
+  send_resolved?: boolean
+}
+
 export interface MSTeamsConfig {
   webhook_url?: string
   send_resolved?: boolean
@@ -365,11 +377,23 @@ export interface AlertmanagerRoute {
   group_wait?: string
   group_interval?: string
   repeat_interval?: string
+  /** Standard Alertmanager label matcher strings, e.g. `severity="critical"`. Omitted/empty = match all. */
+  matchers?: string[]
+  /** When true, an alert matching this route continues to subsequent sibling routes. */
+  continue?: boolean
+  /** Deprecated equality matchers, preserved when present in served configs. */
+  match?: Record<string, string>
+  /** Deprecated regex matchers, preserved when present in served configs. */
+  match_re?: Record<string, string>
+  labels?: Record<string, string>
+  mute_time_intervals?: string[]
+  active_time_intervals?: string[]
   routes?: AlertmanagerRoute[]
 }
 
 export interface AlertmanagerReceiver {
   name?: string
+  slack_configs?: SlackConfig[]
   telegram_configs?: TelegramConfig[]
   email_configs?: EmailConfig[]
   msteams_configs?: MSTeamsConfig[]
@@ -442,4 +466,50 @@ export interface TelegramUnlinkResponse {
 export async function createTelegramUnlink(): Promise<TelegramUnlinkResponse> {
   const res = await monitoringFetch(`/integrations/telegram/unlink`, { method: "POST" })
   return (await res.json()) as TelegramUnlinkResponse
+}
+
+// ── Slack linking ──────────────────────────────────────────
+
+/** Response from `GET /integrations/slack/start?format=json`. */
+export interface SlackConnectStart {
+  url: string
+  expires_at: string
+}
+
+/**
+ * Start Slack OAuth onboarding for this tenant. No tenant/cluster params are
+ * sent: the tenant is taken from the JWT server-side. `returnTo` is the Portal
+ * page (Portal origin + `/alertconfig/default`) the browser returns to after
+ * consent; the server validates it before creating any OAuth state. The
+ * returned `url` is opened in a new tab by the caller. No Slack tokens ever
+ * reach the Portal: the callback stores them server-side only.
+ */
+export async function startSlackConnect(returnTo: string): Promise<SlackConnectStart> {
+  const search = new URLSearchParams({ format: "json", return_to: returnTo })
+  const res = await monitoringFetch(`/integrations/slack/start?${search.toString()}`)
+  return (await res.json()) as SlackConnectStart
+}
+
+/** Whether this tenant has Slack installed for alerts. */
+export async function getSlackInstalled(): Promise<boolean> {
+  const envelope = await getAlertmanagerEnvelope()
+  return envelope.slack_installed === true
+}
+
+/** Response from `POST /integrations/slack/unlink` (idempotent). */
+export interface SlackUnlinkResponse {
+  slack_installed: boolean
+}
+
+/**
+ * Unlink this tenant's Slack installation. No body is sent: the tenant is
+ * taken from the JWT server-side. Idempotent; clears the stored Slack bot
+ * token/channel server-side only and leaves user `slack_configs` in the
+ * saved config untouched (the Portal draft removes its kubehub-slack-bot
+ * receiver itself). Callers should refetch status afterwards rather than
+ * trusting this response alone.
+ */
+export async function createSlackUnlink(): Promise<SlackUnlinkResponse> {
+  const res = await monitoringFetch(`/integrations/slack/unlink`, { method: "POST" })
+  return (await res.json()) as SlackUnlinkResponse
 }

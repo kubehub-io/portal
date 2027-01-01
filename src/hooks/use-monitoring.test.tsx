@@ -7,11 +7,13 @@ import {
   useCreateTelegramLink,
   useDismissAlert,
   useTelegramLinked,
+  useUnlinkSlack,
   useUnlinkTelegram,
 } from "@/hooks/use-monitoring"
 import { useAuthStore } from "@/stores/auth-store"
 import {
   createSilence,
+  createSlackUnlink,
   createTelegramLink,
   createTelegramUnlink,
   getTelegramLinked,
@@ -26,6 +28,7 @@ vi.mock("@/lib/api/monitoring", async (importOriginal) => ({
   getTelegramLinked: vi.fn(),
   createTelegramLink: vi.fn(),
   createTelegramUnlink: vi.fn(),
+  createSlackUnlink: vi.fn(),
 }))
 
 const listAlertsMock = vi.mocked(listAlerts)
@@ -33,6 +36,7 @@ const createSilenceMock = vi.mocked(createSilence)
 const getTelegramLinkedMock = vi.mocked(getTelegramLinked)
 const createTelegramLinkMock = vi.mocked(createTelegramLink)
 const createTelegramUnlinkMock = vi.mocked(createTelegramUnlink)
+const createSlackUnlinkMock = vi.mocked(createSlackUnlink)
 
 function tokenWithClaims(claims: Record<string, unknown>): string {
   const b64 = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64url")
@@ -211,6 +215,7 @@ describe("telegram link mutations", () => {
     useAuthStore.setState({ accessToken: "token", isAuthenticated: true, clearTokens: () => {} })
     createTelegramLinkMock.mockReset()
     createTelegramUnlinkMock.mockReset()
+    createSlackUnlinkMock.mockReset()
   })
 
   it("creates a telegram link", async () => {
@@ -249,6 +254,27 @@ describe("telegram link mutations", () => {
 
     expect(createTelegramUnlinkMock).toHaveBeenCalledTimes(1)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["monitoring", "telegram-linked"] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["monitoring", "alertconfig"] })
+  })
+
+  it("unlinks slack and invalidates alertconfig and slack-installed", async () => {
+    createSlackUnlinkMock.mockResolvedValue({ slack_installed: false })
+    const invalidate = vi.fn()
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    })
+    client.invalidateQueries = invalidate
+    const clientWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useUnlinkSlack(), { wrapper: clientWrapper })
+
+    await act(async () => {
+      await result.current.mutateAsync()
+    })
+
+    expect(createSlackUnlinkMock).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["monitoring", "slack-installed"] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["monitoring", "alertconfig"] })
   })
 })

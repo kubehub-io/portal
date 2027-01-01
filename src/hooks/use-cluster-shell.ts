@@ -543,8 +543,8 @@ export async function deleteShellSandbox(): Promise<void> {
 }
 
 /** Pod-template settings go into an annotation so config edits recreate the Sandbox. */
-function configFingerprint(options: ShellOptions, homeDir: string): string {
-  const input = JSON.stringify([options.storageEnabled, options.isolation, options.image, homeDir])
+function configFingerprint(options: ShellOptions, homeDir: string, ps1: string): string {
+  const input = JSON.stringify([options.storageEnabled, options.isolation, options.image, homeDir, ps1])
   let hash = 0
   for (let i = 0; i < input.length; i += 1) {
     hash = (hash * 31 + input.charCodeAt(i)) | 0
@@ -752,7 +752,13 @@ async function createSandbox(
 ): Promise<SandboxHandle> {
   const sandboxUrl = `${base}/apis/${SANDBOX_API}/namespaces/${SANDBOX_NAMESPACE}/${SANDBOX_RESOURCE}/${name}`
   const homeDir = userHomeDir()
-  const fingerprint = configFingerprint(options, homeDir)
+  // The prompt shows the authenticated user's first name (the home-dir name),
+  // not \u: bash expands \u from the passwd entry for the effective uid, and
+  // the container always runs as uid 1000 (sandboxd), so \u would never show
+  // the human user. userHomeDir() is sanitized to [a-z0-9-], safe to embed.
+  const userName = homeDir.split("/").pop() || "user"
+  const ps1 = `${userName}@sandbox:\\w\\$ `
+  const fingerprint = configFingerprint(options, homeDir, ps1)
   const lifecycle = { shutdownTime: shutdownTime(), shutdownPolicy: "Delete" }
 
   // Re-open the same per-user Sandbox when the dock is remounted.
@@ -812,7 +818,7 @@ async function createSandbox(
       env: [
         { name: "HOME", value: homeDir },
         { name: "PATH", value: `${homeDir}/.local/bin:${homeDir}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` },
-        { name: "PS1", value: "\\u@sandbox:\\w\\$ " },
+        { name: "PS1", value: ps1 },
       ],
       ports: [{ containerPort: 8080, protocol: "TCP" }, { containerPort: 9090, protocol: "TCP" }],
       readinessProbe: { httpGet: { path: "/v1/health", port: 8080 } },
@@ -893,6 +899,8 @@ interface ClusterShellState {
   podName: string
   namespace: string
   isolation: ShellIsolation | null
+  /** The user's home directory in the shell (also their prompt username). */
+  homeDir: string | null
 }
 
 export function useClusterShell() {
@@ -902,6 +910,7 @@ export function useClusterShell() {
     podName: "",
     namespace: SANDBOX_NAMESPACE,
     isolation: null,
+    homeDir: null,
   })
   const [podNodeName] = useState<string | null>(null)
   const startedRef = useRef(false)
@@ -939,6 +948,7 @@ export function useClusterShell() {
         error: null,
         podName: "",
         isolation: null,
+        homeDir: userHomeDir(),
       }))
       const base = getK8sApiBase(cluster)
       const dns = cluster.status.publicDns

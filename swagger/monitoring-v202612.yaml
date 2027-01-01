@@ -234,6 +234,15 @@ paths:
           required: false
           schema: {type: string, enum: [json]}
           description: Set to "json" for the JSON response mode.
+        - name: return_to
+          in: query
+          required: false
+          schema: {type: string, format: uri}
+          description: >
+            Optional Portal return destination (Portal origin plus a
+            path ending in /alertconfig/default). Validated against
+            the server CORS allowed origins; invalid values are
+            rejected with 400 and no OAuth state is created.
       responses:
         '200':
           description: OAuth URL as JSON (format=json or Accept application/json)
@@ -245,8 +254,96 @@ paths:
                   url: {type: string, format: uri}
                   expires_at: {type: string, format: date-time}
         '302': {description: Redirect to Slack OAuth consent (default mode)}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /integrations/slack/callback:
+    get:
+      summary: Complete Slack app installation (browser redirect from Slack)
+      description: >
+        Unauthenticated browser endpoint Slack redirects to after the
+        user consents (or denies consent, returning error instead of
+        code). The state parameter is the single-use nonce issued by
+        GET /integrations/slack/start and bound server-side to the
+        authenticated tenant/user and the validated return_to, if
+        any; the code parameter is the Slack authorization code. On
+        success the code is exchanged and the resulting bot token is
+        stored server-side only; completing the flow flips
+        slack_installed=true in GET /alertmanager/api/v1/alerts.
+        Outcome: when the start call supplied a valid return_to, the
+        browser is redirected there with ?slack=connected on success
+        or ?slack=error=<code> on failure, where code is one of
+        denied (user refused consent), missing_code,
+        exchange_failed, or store_failed. Without a valid return
+        destination (or when state is missing/invalid/expired, so no
+        trusted destination exists), the fallback is a plain HTML
+        "Slack connected" page on success or a short plain-text error
+        (400/502/500) on failure, with no internal detail and never
+        any token. Portal clients do not call this endpoint directly;
+        it is documented here because it completes the
+        /integrations/slack/start flow.
+      operationId: getSlackCallback
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema: {type: string}
+          description: Authorization code returned by Slack (absent when the user denies consent).
+        - name: state
+          in: query
+          required: true
+          schema: {type: string}
+          description: Single-use state nonce from /integrations/slack/start.
+        - name: error
+          in: query
+          required: false
+          schema: {type: string}
+          description: Slack error value (e.g. access_denied) when the user denies consent.
+      responses:
+        '302':
+          description: >
+            Redirect to the validated Portal return destination with
+            ?slack=connected on success, or ?slack=error=<denied|
+            missing_code|exchange_failed|store_failed> on failure.
+        '200':
+          description: Slack connected (plain HTML page, fallback without return_to)
+          content:
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Missing code/state, invalid/expired state, or denied consent (plain text fallback)
+          content:
+            text/plain:
+              schema: {type: string}
+        '502':
+          description: Slack authorization exchange failed (plain text fallback)
+          content:
+            text/plain:
+              schema: {type: string}
+        '500':
+          description: Failed to store the Slack installation (plain text fallback)
+          content:
+            text/plain:
+              schema: {type: string}
+  /integrations/slack/unlink:
+    post:
+      summary: Unlink Slack app installation (portal-only onboarding)
+      description: >
+        No body is sent: the tenant is taken from the JWT server-side.
+        Idempotent. Clears the stored Slack bot token and channel from
+        the server-only platform block (best-effort token revocation
+        never blocks the response) and leaves user slack_configs in the
+        saved Alertmanager config untouched; slack_installed flips to
+        false in GET /alertmanager/api/v1/alerts.
+      operationId: postSlackUnlink
+      responses:
+        '200':
+          description: Slack unlinked
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SlackUnlink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
 components:
   securitySchemes:
     BearerAuth:
@@ -396,7 +493,10 @@ components:
         group_wait: {type: string}
         group_interval: {type: string}
         repeat_interval: {type: string}
-        matchers: {type: array, items: {$ref: '#/components/schemas/Matcher'}}
+        matchers: {type: array, items: {type: string}, description: 'Standard Alertmanager label matcher strings, e.g. severity="critical"; omitted/empty matches all alerts'}
+        continue: {type: boolean, description: 'When true, an alert matching this route continues to subsequent sibling routes'}
+        match: {type: object, additionalProperties: {type: string}, description: 'Deprecated equality matchers, preserved when present'}
+        match_re: {type: object, additionalProperties: {type: string}, description: 'Deprecated regex matchers, preserved when present'}
         routes: {type: array, items: {$ref: '#/components/schemas/Route'}}
     ReceiverFull:
       type: object
@@ -468,3 +568,7 @@ components:
         expires_at: {type: string, format: date-time}
         bot_username: {type: string}
         deep_link: {type: string}
+    SlackUnlink:
+      type: object
+      properties:
+        slack_installed: {type: boolean}

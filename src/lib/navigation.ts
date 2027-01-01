@@ -126,6 +126,8 @@ export const NAV_GROUPS: NavGroup[] = [
   { id: "fluxcd", label: "FluxCD", items: [] },
   { id: "sandbox", label: "Sandbox", items: [] },
   { id: "postgres", label: "Postgres", items: [] },
+  { id: "valkey", label: "Valkey", items: [] },
+  { id: "cert-manager", label: "cert-manager", items: [] },
 ]
 
 /**
@@ -191,6 +193,19 @@ export const RESOURCE_GROUP_RULES: ResourceGroupRule[] = [
     apiGroupSuffixes: [".cnpg.io"],
     requiresController: "cnpg",
   },
+  // Valkey and cert-manager follow their managed operator toggles.
+  {
+    groupId: "valkey",
+    apiGroups: ["valkey.io"],
+    apiGroupSuffixes: [".valkey.io"],
+    requiresController: "valkey",
+  },
+  {
+    groupId: "cert-manager",
+    apiGroups: ["cert-manager.io"],
+    apiGroupSuffixes: [".cert-manager.io"],
+    requiresController: "cert-manager",
+  },
 ]
 
 export interface GroupResourceItem {
@@ -212,8 +227,8 @@ function matchesRule(
 /**
  * Resource types to show inside sidebar groups, resolved from discovery.
  * Curated pages win when a rule names one; everything else links to the
- * generic viewer. Sandbox and Postgres entries appear only when their
- * managed controller is enabled.
+ * generic viewer. Sandbox, Postgres, Valkey and cert-manager entries appear
+ * only when their managed controller is enabled.
  */
 export function getGroupResourceItems(
   discovery?: APIDiscoveryResult,
@@ -302,7 +317,7 @@ export function getNavGroupIdForItemId(itemId: string): string | undefined {
 
 /**
  * Icon for a favorite entry: its group's icon. System groups (Flux,
- * CloudNativePG, Agent Sandbox, cert-manager) win by API group, then the
+ * CloudNativePG, Agent Sandbox, cert-manager, Valkey) win by API group, then the
  * built-in tab's sidebar group, then the generic group icon.
  */
 export function groupIconIdForFavorite(favorite: {

@@ -170,6 +170,35 @@ describe("getGroupResourceItems", () => {
     expect(items.map((e) => e.item.label)).toEqual(["Cluster"])
   })
 
+  it("shows Valkey types only when valkey is enabled", () => {
+    const discovery = discoveryWith({
+      "valkey.io": [
+        { name: "valkeyclusters", kind: "ValkeyCluster" },
+        { name: "valkeynodes", kind: "ValkeyNode" },
+      ],
+    })
+    expect(getGroupResourceItems(discovery).filter((e) => e.groupId === "valkey")).toEqual([])
+    const items = getGroupResourceItems(discovery, ["valkey"]).filter((e) => e.groupId === "valkey")
+    expect(items.map((e) => e.item.label)).toEqual(["ValkeyCluster", "ValkeyNode"])
+    expect(items.map((e) => e.item.href)).toEqual([
+      "/dashboard/custom-resources?type=valkey.io%2Fv1%2FValkeyCluster",
+      "/dashboard/custom-resources?type=valkey.io%2Fv1%2FValkeyNode",
+    ])
+  })
+
+  it("shows cert-manager types, including acme, only when cert-manager is enabled", () => {
+    const discovery = discoveryWith({
+      "cert-manager.io": [
+        { name: "certificates", kind: "Certificate" },
+        { name: "issuers", kind: "Issuer" },
+      ],
+      "acme.cert-manager.io": [{ name: "orders", kind: "Order" }],
+    })
+    expect(getGroupResourceItems(discovery).filter((e) => e.groupId === "cert-manager")).toEqual([])
+    const items = getGroupResourceItems(discovery, ["cert-manager"]).filter((e) => e.groupId === "cert-manager")
+    expect(items.map((e) => e.item.label)).toEqual(["Certificate", "Issuer", "Order"])
+  })
+
   it("fills Storage, Network, Security and Configuration with the requested kinds", () => {
     const discovery = discoveryWith({
       "": [
@@ -241,6 +270,12 @@ describe("group icons", () => {
       version: "v1",
       kind: "Certificate",
     })).toBe("cert-manager")
+    expect(groupIconIdForFavorite({
+      id: "crd:valkey.io/v1beta1/ValkeyCluster",
+      group: "valkey.io",
+      version: "v1beta1",
+      kind: "ValkeyCluster",
+    })).toBe("valkey")
   })
 
   it("falls back to the generic group icon for unknown resource types", () => {
