@@ -377,6 +377,17 @@ export interface AlertmanagerRoute {
   group_wait?: string
   group_interval?: string
   repeat_interval?: string
+  /** Standard Alertmanager label matcher strings, e.g. `severity="critical"`. Omitted/empty = match all. */
+  matchers?: string[]
+  /** When true, an alert matching this route continues to subsequent sibling routes. */
+  continue?: boolean
+  /** Deprecated equality matchers, preserved when present in served configs. */
+  match?: Record<string, string>
+  /** Deprecated regex matchers, preserved when present in served configs. */
+  match_re?: Record<string, string>
+  labels?: Record<string, string>
+  mute_time_intervals?: string[]
+  active_time_intervals?: string[]
   routes?: AlertmanagerRoute[]
 }
 

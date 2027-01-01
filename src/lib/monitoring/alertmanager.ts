@@ -258,13 +258,106 @@ export function unreachableReceivers(config: AlertmanagerConfig): AlertmanagerRe
   })
 }
 
+/**
+ * Convert one served matcher entry to the standard Alertmanager matcher
+ * string form (`severity="critical"`, `service=~"a|b"`, …). String
+ * entries pass through; object entries ({name, value, isRegex/isEqual},
+ * as in the silence-matcher shape) are rendered to a string; anything
+ * else is returned untouched so validation can flag it.
+ */
+function matcherEntryToString(entry: unknown): unknown {
+  if (typeof entry === "string") return entry
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry
+  const obj = entry as { name?: unknown; value?: unknown; isRegex?: unknown; isEqual?: unknown }
+  if (typeof obj.name !== "string" || !obj.name.trim()) return entry
+  const isRegex = obj.isRegex === true
+  const isEqual = obj.isEqual !== false
+  const op = isRegex ? (isEqual ? "=~" : "!~") : isEqual ? "=" : "!="
+  const value = obj.value === undefined || obj.value === null ? "" : String(obj.value)
+  return `${obj.name.trim()}${op}${JSON.stringify(value)}`
+}
+
+/**
+ * Whether a value is a usable Alertmanager label matcher string: a bare
+ * label name, or `name (=|!=|=~|!~) value` with a quoted or single-token
+ * unquoted value. Empty strings are not valid matchers (an empty
+ * matcher list, not an empty entry, is the match-all form).
+ */
+export function isValidMatcher(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  const matcher = value.trim()
+  if (!matcher) return false
+  return /^[A-Za-z_][A-Za-z0-9_]*(?:\s*(?:=~|!~|!=|=)\s*(?:"(?:[^"\\]|\\.)*"|[^\s"]+))?$/.test(matcher)
+}
+
+/** Rewrite every route node's matchers to string form, preserving all other fields. */
+function normalizeRouteTree(route: AlertmanagerRoute): AlertmanagerRoute {
+  const next: AlertmanagerRoute = { ...route }
+  if (Array.isArray(next.matchers)) {
+    next.matchers = next.matchers.map((m) => matcherEntryToString(m)) as string[]
+  }
+  if (Array.isArray(next.routes)) {
+    next.routes = next.routes.map(normalizeRouteTree)
+  }
+  return next
+}
+
+/**
+ * Clean one route node for saving, recursively. Receiver/matchers are
+ * trimmed, empty matcher rows and empty matcher/group lists are omitted
+ * (an absent matchers field is the match-all form), matcher objects are
+ * converted to strings, and every other field present on the node —
+ * timing/grouping overrides, legacy match/match_re, labels, time
+ * intervals, nested routes and unknown served fields — is preserved
+ * exactly; nothing is forced into child routes.
+ */
+function sanitizeRoute(route: AlertmanagerRoute): AlertmanagerRoute {
+  const next: AlertmanagerRoute = { ...route }
+  if (typeof next.receiver === "string") {
+    next.receiver = next.receiver.trim()
+    if (next.receiver === "") delete next.receiver
+  }
+  if (Array.isArray(next.matchers)) {
+    const cleaned = next.matchers
+      .map((m) => {
+        const converted = matcherEntryToString(m)
+        return typeof converted === "string" ? converted.trim() : converted
+      })
+      .filter((m) => typeof m !== "string" || m.length > 0)
+    if (cleaned.length > 0) next.matchers = cleaned as string[]
+    else delete next.matchers
+  }
+  if (Array.isArray(next.group_by)) {
+    const cleaned = next.group_by
+      .map((g) => (typeof g === "string" ? g.trim() : g))
+      .filter((g) => typeof g !== "string" || g.length > 0)
+    if (cleaned.length > 0) next.group_by = cleaned as string[]
+    else delete next.group_by
+  }
+  for (const field of ["match", "match_re"] as const) {
+    const value = next[field]
+    if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
+      delete next[field]
+    }
+  }
+  if (typeof next.continue !== "boolean") delete next.continue
+  if (Array.isArray(next.routes)) {
+    const cleaned = next.routes.map(sanitizeRoute)
+    if (cleaned.length > 0) next.routes = cleaned
+    else delete next.routes
+  }
+  return next
+}
+
 export function normalizeConfig(config?: AlertmanagerConfig): AlertmanagerConfig {
   const receivers = (config?.receivers ?? []).map((r) => ({ ...r }))
   const route = normalizeRoute(config?.route)
   // Draft seeding cleans a phantom backend-injected Telegram entry off
   // the reserved kubehub-slack-bot receiver (see
-  // stripTelegramFromSlackBotReceiver); every other receiver is kept.
-  return ensureRouteReceiver(stripTelegramFromSlackBotReceiver({ route, receivers }))
+  // stripTelegramFromSlackBotReceiver), rewrites served matcher objects
+  // to matcher strings, and keeps every other receiver/field.
+  const cleaned = stripTelegramFromSlackBotReceiver({ route, receivers })
+  return ensureRouteReceiver({ ...cleaned, route: normalizeRouteTree(cleaned.route) })
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -330,7 +423,7 @@ export function sanitizeConfig(config: AlertmanagerConfig): AlertmanagerConfig {
     .filter((receiver) => receiverTypes(receiver).length > 0)
     .map((receiver) => ({ ...receiver, name: receiver.name?.trim() }))
 
-  const route = normalizeRoute(config.route)
+  const route = sanitizeRoute(normalizeRoute(config.route))
   if (typeof route.receiver === "string") route.receiver = route.receiver.trim()
   if (isEmptyValue(route.receiver)) delete route.receiver
   if (!route.group_by || route.group_by.length === 0) delete route.group_by
@@ -439,15 +532,71 @@ export function validateConfig(config: AlertmanagerConfig, options: ValidateConf
     errors["route.receiver"] = "Route must point at an existing receiver"
   }
 
-  for (const [field, value] of [
-    ["group_wait", config.route?.group_wait],
-    ["group_interval", config.route?.group_interval],
-    ["repeat_interval", config.route?.repeat_interval],
-  ] as const) {
-    if (value && !isDuration(value)) {
-      errors[`route.${field}`] = "Use a duration such as 30s, 5m or 1h30m"
+  // Route tree: child policies must name an existing receiver and carry
+  // only well-formed matchers; timing/group fields are checked wherever
+  // present. Duplicate policies are allowed (Alertmanager permits them;
+  // first-match/continue semantics decide delivery), so none are flagged.
+  const receiverNameSet = new Set(
+    receivers.map((r) => r.name?.trim()).filter((n): n is string => Boolean(n)),
+  )
+  const validateRouteNode = (route: AlertmanagerRoute | undefined, path: string, isRoot: boolean) => {
+    if (!route) return
+    if (!isRoot) {
+      const childReceiver = route.receiver?.trim() ?? ""
+      if (!childReceiver) {
+        errors[`${path}.receiver`] = "Select a receiver for this policy"
+      } else if (!receiverNameSet.has(childReceiver)) {
+        errors[`${path}.receiver`] = "Policy receiver must point at an existing receiver"
+      }
+    }
+    if (route.matchers !== undefined) {
+      if (!Array.isArray(route.matchers)) {
+        errors[`${path}.matchers`] = "Matchers must be a list"
+      } else {
+        route.matchers.forEach((matcher, matcherIndex) => {
+          if (!isValidMatcher(matcher)) {
+            errors[`${path}.matchers.${matcherIndex}`] = 'Use a matcher such as severity="critical"'
+          }
+        })
+      }
+    }
+    if (route.continue !== undefined && typeof route.continue !== "boolean") {
+      errors[`${path}.continue`] = "Continue must be true or false"
+    }
+    for (const field of ["match", "match_re"] as const) {
+      const value = route[field]
+      if (value !== undefined && (value === null || typeof value !== "object" || Array.isArray(value))) {
+        errors[`${path}.${field}`] = "Legacy matchers must be a label/value map"
+      }
+    }
+    if (route.group_by !== undefined) {
+      if (!Array.isArray(route.group_by)) {
+        errors[`${path}.group_by`] = "Group by must be a list of labels"
+      } else {
+        route.group_by.forEach((label, labelIndex) => {
+          if (typeof label !== "string" || !label.trim()) {
+            errors[`${path}.group_by.${labelIndex}`] = "Group by labels must be non-empty"
+          }
+        })
+      }
+    }
+    for (const field of ["group_wait", "group_interval", "repeat_interval"] as const) {
+      const value = route[field]
+      if (value && !isDuration(value)) {
+        errors[`${path}.${field}`] = "Use a duration such as 30s, 5m or 1h30m"
+      }
+    }
+    if (route.routes !== undefined) {
+      if (!Array.isArray(route.routes)) {
+        errors[`${path}.routes`] = "Child policies must be a list"
+      } else {
+        route.routes.forEach((child, childIndex) =>
+          validateRouteNode(child, `${path}.routes.${childIndex}`, false),
+        )
+      }
     }
   }
+  validateRouteNode(config.route, "route", true)
 
   return errors
 }

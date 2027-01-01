@@ -349,7 +349,7 @@ describe("owner config fixture: root slack bot, telegram bot unrouted", () => {
     expect(screen.getByRole("heading", { name: "Route" })).toBeInTheDocument()
     expect(screen.getByText(/kubehub-telegram-bot will not receive alerts/i)).toBeInTheDocument()
     expect(screen.getByText(/no route points to it/i)).toBeInTheDocument()
-    expect(screen.getByText(/root receiver \(kubehub-slack-bot\)/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/root receiver \(kubehub-slack-bot\)/i).length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
 
@@ -402,6 +402,180 @@ describe("owner config fixture: root slack bot, telegram bot unrouted", () => {
     expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
     expect(screen.queryByRole("heading", { name: "Route" })).not.toBeInTheDocument()
     expect(screen.queryByText(/will not receive alerts/i)).not.toBeInTheDocument()
+  })
+})
+
+describe("child policies editor", () => {
+  const ownerLikeConfig: AlertmanagerConfig = {
+    route: {
+      receiver: "kubehub-slack-bot",
+      group_by: ["alertname"],
+      group_wait: "30s",
+      group_interval: "5m",
+      repeat_interval: "4h",
+    },
+    receivers: [
+      { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 8473039337 }] },
+      {
+        name: "kubehub-slack-bot",
+        slack_configs: [{ channel: "#general", send_resolved: true }],
+        telegram_configs: [{ chat_id: 8473039337 }],
+      },
+    ],
+  }
+
+  beforeEach(() => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    getLinkedMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue(ownerLikeConfig)
+    // jsdom gaps Radix Select touches when opening in tests.
+    const proto = window.HTMLElement.prototype as unknown as Record<string, unknown>
+    if (!proto.hasPointerCapture) proto.hasPointerCapture = () => false
+    if (!proto.releasePointerCapture) proto.releasePointerCapture = () => {}
+    if (!proto.scrollIntoView) proto.scrollIntoView = () => {}
+  })
+
+  function policyCard(index: number) {
+    const label = screen.getByText(new RegExp(`^Policy ${index + 1}$`))
+    const card = label.closest("div.rounded-md")
+    expect(card).toBeTruthy()
+    return within(card as HTMLElement)
+  }
+
+  async function choosePolicyReceiver(index: number, receiverName: string) {
+    const card = policyCard(index)
+    const trigger = card.getByRole("combobox")
+    fireEvent.pointerDown(trigger)
+    fireEvent.click(trigger)
+    const option = await screen.findByRole("option", { name: receiverName })
+    fireEvent.click(option)
+  }
+
+  it("owner fixture gains a telegram-bot child policy and the unreachable warning clears", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
+    expect(screen.getByText(/kubehub-telegram-bot will not receive alerts/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /add policy/i }))
+    expect(await screen.findByText(/^Policy 1$/)).toBeInTheDocument()
+
+    await choosePolicyReceiver(0, "kubehub-telegram-bot")
+
+    await waitFor(() =>
+      expect(screen.queryByText(/will not receive alerts/i)).not.toBeInTheDocument(),
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    const savedConfig = putConfigMock.mock.calls[0][0] as AlertmanagerConfig
+    expect(savedConfig.route.routes).toEqual([{ receiver: "kubehub-telegram-bot" }])
+    expect(
+      savedConfig.receivers?.find((r) => r.name === "kubehub-slack-bot"),
+    ).toEqual({
+      name: "kubehub-slack-bot",
+      slack_configs: [{ channel: "#general", send_resolved: true }],
+    })
+  })
+
+  it("builds the both-all fanout shape from the UI: sibling match-all policies, continue on all but the last", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /add policy/i }))
+    await screen.findByText(/^Policy 1$/)
+    await choosePolicyReceiver(0, "kubehub-telegram-bot")
+    // First matching policy (telegram, match-all) continues to siblings.
+    fireEvent.click(policyCard(0).getByRole("checkbox"))
+
+    fireEvent.click(screen.getByRole("button", { name: /add policy/i }))
+    await screen.findByText(/^Policy 2$/)
+    // Second policy defaults to the root receiver (kubehub-slack-bot), match-all.
+
+    expect(screen.queryByText(/will not receive alerts/i)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    const savedConfig = putConfigMock.mock.calls[0][0] as AlertmanagerConfig
+    expect(savedConfig.route.routes).toEqual([
+      { receiver: "kubehub-telegram-bot", continue: true },
+      { receiver: "kubehub-slack-bot" },
+    ])
+  })
+
+  it("edits matchers row by row, rejects invalid matcher text, and saves valid subset routing", async () => {
+    renderForm()
+
+    await screen.findByDisplayValue("#general")
+    fireEvent.click(screen.getByRole("button", { name: /add policy/i }))
+    await screen.findByText(/^Policy 1$/)
+
+    fireEvent.click(policyCard(0).getByRole("button", { name: /add matcher/i }))
+    const matcherInput = policyCard(0).getByPlaceholderText('severity="critical"')
+    fireEvent.change(matcherInput, { target: { value: "not a matcher" } })
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+
+    expect(
+      await screen.findByText(/use a matcher such as severity="critical"/i),
+    ).toBeInTheDocument()
+    expect(putConfigMock).not.toHaveBeenCalled()
+
+    fireEvent.change(matcherInput, { target: { value: 'severity="critical"' } })
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    const savedConfig = putConfigMock.mock.calls[0][0] as AlertmanagerConfig
+    expect(savedConfig.route.routes).toEqual([
+      { receiver: "kubehub-slack-bot", matchers: ['severity="critical"'] },
+    ])
+  })
+
+  it("renders existing served child policies and round-trips preserved fields on save", async () => {
+    getConfigMock.mockResolvedValue({
+      route: {
+        receiver: "kubehub-slack-bot",
+        routes: [
+          {
+            receiver: "kubehub-telegram-bot",
+            matchers: ['severity="critical"'],
+            continue: true,
+            group_wait: "10s",
+            match: { team: "ops" },
+            routes: [{ receiver: "kubehub-slack-bot", matchers: ['team="x"'] }],
+          },
+        ],
+      },
+      receivers: [
+        { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 8473039337 }] },
+        { name: "kubehub-slack-bot", slack_configs: [{ channel: "#general", send_resolved: true }] },
+      ],
+    })
+    renderForm()
+
+    expect(await screen.findByDisplayValue('severity="critical"')).toBeInTheDocument()
+    expect(policyCard(0).getByRole("checkbox")).toBeChecked()
+    expect(screen.getByText(/preserved from the served config/i)).toBeInTheDocument()
+    expect(screen.queryByText(/will not receive alerts/i)).not.toBeInTheDocument()
+
+    // A no-op matcher add/remove marks the draft dirty without changing data.
+    fireEvent.click(policyCard(0).getByRole("button", { name: /add matcher/i }))
+    const removeButtons = policyCard(0).getAllByTitle("Remove matcher")
+    fireEvent.click(removeButtons[removeButtons.length - 1])
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    const savedConfig = putConfigMock.mock.calls[0][0] as AlertmanagerConfig
+    expect(savedConfig.route.routes).toEqual([
+      {
+        receiver: "kubehub-telegram-bot",
+        matchers: ['severity="critical"'],
+        continue: true,
+        group_wait: "10s",
+        match: { team: "ops" },
+        routes: [{ receiver: "kubehub-slack-bot", matchers: ['team="x"'] }],
+      },
+    ])
   })
 })
 

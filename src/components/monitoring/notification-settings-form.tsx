@@ -414,6 +414,128 @@ function ReceiverCard({
   )
 }
 
+function ChildPolicyCard({
+  policy,
+  index,
+  receiverOptions,
+  errors,
+  onChange,
+  onRemove,
+}: {
+  policy: AlertmanagerRoute
+  index: number
+  receiverOptions: string[]
+  errors: ConfigErrors
+  onChange: (next: AlertmanagerRoute) => void
+  onRemove: () => void
+}) {
+  const matchers = policy.matchers ?? []
+  const preserved: string[] = []
+  if (policy.match && Object.keys(policy.match).length > 0) {
+    preserved.push(`match ${JSON.stringify(policy.match)}`)
+  }
+  if (policy.match_re && Object.keys(policy.match_re).length > 0) {
+    preserved.push(`match_re ${JSON.stringify(policy.match_re)}`)
+  }
+  const timing = [
+    policy.group_by?.length ? `group_by=${policy.group_by.join(",")}` : null,
+    policy.group_wait ? `group_wait=${policy.group_wait}` : null,
+    policy.group_interval ? `group_interval=${policy.group_interval}` : null,
+    policy.repeat_interval ? `repeat_interval=${policy.repeat_interval}` : null,
+  ].filter(Boolean)
+  if (timing.length > 0) preserved.push(timing.join(", "))
+  if ((policy.routes?.length ?? 0) > 0) {
+    preserved.push(`${policy.routes?.length} nested child polic${policy.routes?.length === 1 ? "y" : "ies"}`)
+  }
+
+  const setMatchers = (next: string[]) => onChange({ ...policy, matchers: next })
+
+  return (
+    <div className="rounded-md border">
+      <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <span className="text-sm font-medium">Policy {index + 1}</span>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ml-auto h-8 w-8 text-muted-foreground"
+          onClick={onRemove}
+          title="Remove policy"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+      <div className="space-y-3 p-3">
+        <div>
+          <Label className="text-xs text-muted-foreground">Receiver</Label>
+          <Select
+            value={policy.receiver?.trim() ?? ""}
+            onValueChange={(v) => onChange({ ...policy, receiver: v })}
+          >
+            <SelectTrigger className="mt-1 h-8 max-w-xs">
+              <SelectValue placeholder="Select receiver" />
+            </SelectTrigger>
+            <SelectContent>
+              {receiverOptions.map((name, i) => (
+                <SelectItem key={i} value={name}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldError>{errors[`route.routes.${index}.receiver`]}</FieldError>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            Matchers: one per row, for example <code>severity=&quot;critical&quot;</code>. No matchers means
+            this policy matches all alerts.
+          </p>
+          {matchers.map((matcher, matcherIndex) => (
+            <div key={matcherIndex} className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <TextField
+                  label={`Matcher ${matcherIndex + 1}`}
+                  placeholder='severity="critical"'
+                  value={matcher}
+                  onChange={(v) => setMatchers(matchers.map((m, i) => (i === matcherIndex ? v : m)))}
+                  error={errors[`route.routes.${index}.matchers.${matcherIndex}`]}
+                />
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="mt-4 h-8 w-8 text-muted-foreground"
+                title="Remove matcher"
+                onClick={() => setMatchers(matchers.filter((_, i) => i !== matcherIndex))}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+          <FieldError>{errors[`route.routes.${index}.matchers`]}</FieldError>
+          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setMatchers([...matchers, ""])}>
+            <Plus className="h-3.5 w-3.5" />
+            Add matcher
+          </Button>
+        </div>
+
+        <ToggleField
+          label="Continue matching subsequent policies"
+          hint="Keep checking later policies after this one matches, so an alert can go to more than one receiver"
+          checked={policy.continue === true}
+          onChange={(v) => onChange({ ...policy, continue: v })}
+        />
+
+        {preserved.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Preserved from the served config (not editable here): {preserved.join("; ")}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function AddReceiverTypeMenu({
   existing,
   onAdd,
@@ -774,6 +896,36 @@ function ConfigEditor({
   // single-receiver mode is the auto-pointed root, never unreachable.
   const unreachable = unreachableReceivers(draft)
 
+  const childRoutes = draft.route.routes ?? []
+  const receiverOptions = (draft.receivers ?? []).map((r, i) => r.name?.trim() || `receiver-${i + 1}`)
+  const updateChildRoute = (index: number, next: AlertmanagerRoute) =>
+    update((c) => ({
+      ...c,
+      route: {
+        ...c.route,
+        routes: (c.route.routes ?? []).map((r, i) => (i === index ? next : r)),
+      },
+    }))
+  const addChildRoute = () =>
+    update((c) => {
+      const fallback =
+        c.route.receiver?.trim() ||
+        (c.receivers ?? []).find((r) => r.name?.trim())?.name?.trim() ||
+        ""
+      return {
+        ...c,
+        route: { ...c.route, routes: [...(c.route.routes ?? []), { receiver: fallback }] },
+      }
+    })
+  const removeChildRoute = (index: number) =>
+    update((c) => ({
+      ...c,
+      route: {
+        ...c.route,
+        routes: (c.route.routes ?? []).filter((_, i) => i !== index),
+      },
+    }))
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
@@ -936,6 +1088,43 @@ function ConfigEditor({
               error={errors[`route.${field}`]}
             />
           ))}
+        </div>
+
+        <div className="space-y-3 border-t pt-3">
+          <div>
+            <h4 className="text-sm font-semibold">Child policies</h4>
+            <p className="text-xs text-muted-foreground">
+              Policies are checked in order. The first matching policy handles the alert unless
+              Continue matching subsequent policies is on for it. If no policy matches, the alert
+              goes to the root receiver ({draft.route.receiver?.trim() || "none set"}). A policy
+              with no matchers matches all alerts, so it handles every alert itself unless
+              Continue lets later policies handle it too. Child policies inherit the root
+              grouping and timing above.
+            </p>
+          </div>
+          {childRoutes.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No child policies. Every alert goes to the root receiver.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {childRoutes.map((child, index) => (
+                <ChildPolicyCard
+                  key={index}
+                  policy={child}
+                  index={index}
+                  receiverOptions={receiverOptions}
+                  errors={errors}
+                  onChange={(next) => updateChildRoute(index, next)}
+                  onRemove={() => removeChildRoute(index)}
+                />
+              ))}
+            </div>
+          )}
+          <Button variant="outline" size="sm" onClick={addChildRoute}>
+            <Plus className="h-3.5 w-3.5" />
+            Add policy
+          </Button>
         </div>
       </section>
       )}

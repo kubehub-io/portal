@@ -5,6 +5,7 @@ import {
   ensureRouteReceiver,
   ensureSlackBotReceiver,
   getReceiverConfigs,
+  isValidMatcher,
   normalizeConfig,
   parseGroupBy,
   receiverTypes,
@@ -545,6 +546,152 @@ describe("unreachableReceivers", () => {
   it("flags every named receiver when no route points anywhere", () => {
     const unreachable = unreachableReceivers({ route: {}, receivers: [telegramBot, slackBot] })
     expect(unreachable.map((r) => r.name)).toEqual(["kubehub-telegram-bot", "kubehub-slack-bot"])
+  })
+})
+
+describe("child routes (continue/matchers)", () => {
+  const bothConfig = (): AlertmanagerConfig => ({
+    route: {
+      receiver: "kubehub-slack-bot",
+      group_by: ["alertname"],
+      group_wait: "30s",
+      group_interval: "5m",
+      repeat_interval: "4h",
+      routes: [
+        {
+          receiver: "kubehub-telegram-bot",
+          matchers: [' severity="critical" '],
+          continue: true,
+          match: { team: "ops" },
+          match_re: { alertname: ".*Down" },
+          group_wait: "10s",
+          routes: [{ receiver: "kubehub-slack-bot" }],
+        },
+        { receiver: "kubehub-slack-bot", matchers: [] },
+      ],
+    },
+    receivers: [
+      { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 8473039337 }] },
+      { name: "kubehub-slack-bot", slack_configs: [{ channel: "#general", send_resolved: true }] },
+    ],
+  })
+
+  it("survive normalize+sanitize: continue, trimmed matchers, legacy and timing preserved, nothing forced into children", () => {
+    const sanitized = sanitizeConfig(normalizeConfig(bothConfig()))
+    expect(sanitized.route.routes).toEqual([
+      {
+        receiver: "kubehub-telegram-bot",
+        matchers: ['severity="critical"'],
+        continue: true,
+        match: { team: "ops" },
+        match_re: { alertname: ".*Down" },
+        group_wait: "10s",
+        routes: [{ receiver: "kubehub-slack-bot" }],
+      },
+      { receiver: "kubehub-slack-bot" },
+    ])
+    expect(sanitized.route.routes?.[0].group_interval).toBeUndefined()
+    expect(sanitized.route.routes?.[0].repeat_interval).toBeUndefined()
+    expect(validateConfig(sanitized, { slackInstalled: true })).toEqual({})
+  })
+
+  it("omits empty matchers instead of sending an empty list", () => {
+    const sanitized = sanitizeConfig({
+      route: { receiver: "a", routes: [{ receiver: "b", matchers: ["", "   "] }] },
+      receivers: [
+        { name: "a", webhook_configs: [{ url: "https://x.io" }] },
+        { name: "b", webhook_configs: [{ url: "https://y.io" }] },
+      ],
+    })
+    expect(sanitized.route.routes?.[0]).toEqual({ receiver: "b" })
+  })
+
+  it("rewrites served matcher objects to standard matcher strings at normalize", () => {
+    const normalized = normalizeConfig({
+      route: {
+        receiver: "a",
+        routes: [
+          {
+            receiver: "b",
+            matchers: [
+              { name: "severity", value: "critical", isRegex: false },
+              { name: "service", value: "a|b", isRegex: true, isEqual: false },
+            ] as unknown as string[],
+          },
+        ],
+      },
+      receivers: [],
+    })
+    expect(normalized.route.routes?.[0].matchers).toEqual([
+      'severity="critical"',
+      'service!~"a|b"',
+    ])
+    expect(sanitizeConfig(normalized).route.routes?.[0].matchers).toEqual([
+      'severity="critical"',
+      'service!~"a|b"',
+    ])
+  })
+
+  it("validates isValidMatcher forms", () => {
+    expect(isValidMatcher('severity="critical"')).toBe(true)
+    expect(isValidMatcher('severity="critical" ')).toBe(true)
+    expect(isValidMatcher('service=~"mysql|cassandra"')).toBe(true)
+    expect(isValidMatcher("team!=ops")).toBe(true)
+    expect(isValidMatcher("severity")).toBe(true)
+    expect(isValidMatcher('team=""')).toBe(true)
+    expect(isValidMatcher("")).toBe(false)
+    expect(isValidMatcher("   ")).toBe(false)
+    expect(isValidMatcher("severity=")).toBe(false)
+    expect(isValidMatcher("not a matcher")).toBe(false)
+    expect(isValidMatcher("=critical")).toBe(false)
+    expect(isValidMatcher(42)).toBe(false)
+  })
+
+  it("rejects child policies with missing or nonexistent receivers and invalid matchers", () => {
+    const errors = validateConfig(
+      {
+        route: {
+          receiver: "kubehub-slack-bot",
+          routes: [
+            { receiver: "", matchers: ["not a matcher"] },
+            { receiver: "ghost" },
+          ],
+        },
+        receivers: bothConfig().receivers,
+      },
+      { slackInstalled: true },
+    )
+    expect(errors["route.routes.0.receiver"]).toBeTruthy()
+    expect(errors["route.routes.0.matchers.0"]).toBeTruthy()
+    expect(errors["route.routes.1.receiver"]).toBeTruthy()
+  })
+
+  it("rejects invalid child timing and allows duplicate policies", () => {
+    const duplicate: AlertmanagerConfig = {
+      route: {
+        receiver: "kubehub-slack-bot",
+        routes: [
+          { receiver: "kubehub-telegram-bot", group_wait: "soon" },
+          { receiver: "kubehub-telegram-bot", group_wait: "soon" },
+        ],
+      },
+      receivers: bothConfig().receivers,
+    }
+    const errors = validateConfig(duplicate, { slackInstalled: true })
+    expect(errors["route.routes.0.group_wait"]).toBeTruthy()
+    expect(errors["route.routes.1.group_wait"]).toBeTruthy()
+
+    const validDuplicates: AlertmanagerConfig = {
+      route: {
+        receiver: "kubehub-slack-bot",
+        routes: [
+          { receiver: "kubehub-telegram-bot", matchers: ['severity="critical"'], continue: true },
+          { receiver: "kubehub-telegram-bot", matchers: ['severity="critical"'] },
+        ],
+      },
+      receivers: bothConfig().receivers,
+    }
+    expect(validateConfig(sanitizeConfig(validDuplicates), { slackInstalled: true })).toEqual({})
   })
 })
 
