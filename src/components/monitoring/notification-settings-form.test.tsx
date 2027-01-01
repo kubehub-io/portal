@@ -312,6 +312,99 @@ describe("kubehub-slack-bot telegram cleanup", () => {
   })
 })
 
+describe("owner config fixture: root slack bot, telegram bot unrouted", () => {
+  // Exact served shape from the owner live test: route root is the
+  // Slack bot, kubehub-telegram-bot is referenced by no route, and the
+  // Slack bot carries a duplicate telegram_configs entry.
+  const ownerConfig: AlertmanagerConfig = {
+    route: {
+      receiver: "kubehub-slack-bot",
+      group_by: ["alertname"],
+      group_wait: "30s",
+      group_interval: "5m",
+      repeat_interval: "4h",
+    },
+    receivers: [
+      { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 8473039337 }] },
+      {
+        name: "kubehub-slack-bot",
+        slack_configs: [{ channel: "#general", send_resolved: true }],
+        telegram_configs: [{ chat_id: 8473039337 }],
+      },
+    ],
+  }
+
+  beforeEach(() => {
+    getSlackInstalledMock.mockResolvedValue(true)
+    getLinkedMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue(ownerConfig)
+  })
+
+  it("loads Slack-only for kubehub-slack-bot, warns kubehub-telegram-bot is unrouted, and saves no slack-bot telegram", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
+    expect(screen.queryByText("Telegram, Slack")).not.toBeInTheDocument()
+    expect(screen.getAllByText(/linked private Telegram chat/i)).toHaveLength(1)
+    expect(screen.getByRole("heading", { name: "Route" })).toBeInTheDocument()
+    expect(screen.getByText(/kubehub-telegram-bot will not receive alerts/i)).toBeInTheDocument()
+    expect(screen.getByText(/no route points to it/i)).toBeInTheDocument()
+    expect(screen.getByText(/root receiver \(kubehub-slack-bot\)/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
+
+    await waitFor(() => expect(putConfigMock).toHaveBeenCalled())
+    const savedConfig = putConfigMock.mock.calls[0][0] as AlertmanagerConfig
+    const savedSlackBot = savedConfig.receivers?.find((r) => r.name === "kubehub-slack-bot")
+    expect(savedSlackBot).toEqual({
+      name: "kubehub-slack-bot",
+      slack_configs: [{ channel: "#general", send_resolved: true }],
+    })
+    expect(savedSlackBot?.telegram_configs).toBeUndefined()
+    expect(
+      savedConfig.receivers?.find((r) => r.name === "kubehub-telegram-bot")?.telegram_configs,
+    ).toEqual([{ chat_id: 8473039337 }])
+    expect(savedConfig.route).toEqual(
+      expect.objectContaining({
+        receiver: "kubehub-slack-bot",
+        group_by: ["alertname"],
+        group_wait: "30s",
+        group_interval: "5m",
+        repeat_interval: "4h",
+      }),
+    )
+  })
+
+  it("shows no unreachable warning when a child route points at kubehub-telegram-bot", async () => {
+    getConfigMock.mockResolvedValue({
+      ...ownerConfig,
+      route: { ...ownerConfig.route, routes: [{ receiver: "kubehub-telegram-bot" }] },
+    })
+    renderForm()
+
+    expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
+    expect(screen.queryByText(/will not receive alerts/i)).not.toBeInTheDocument()
+  })
+
+  it("shows no unreachable warning in single-receiver mode", async () => {
+    getConfigMock.mockResolvedValue({
+      route: { receiver: "kubehub-slack-bot" },
+      receivers: [
+        {
+          name: "kubehub-slack-bot",
+          slack_configs: [{ channel: "#general", send_resolved: true }],
+          telegram_configs: [{ chat_id: 8473039337 }],
+        },
+      ],
+    })
+    renderForm()
+
+    expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "Route" })).not.toBeInTheDocument()
+    expect(screen.queryByText(/will not receive alerts/i)).not.toBeInTheDocument()
+  })
+})
+
 describe("Slack unlink", () => {
   it("shows no unlink button when Slack is not connected", async () => {
     renderForm()

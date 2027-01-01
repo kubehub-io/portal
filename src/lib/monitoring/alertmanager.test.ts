@@ -9,8 +9,10 @@ import {
   parseGroupBy,
   receiverTypes,
   removeSlackBotReceiver,
+  routeReceiverNames,
   sanitizeConfig,
   stripTelegramFromSlackBotReceiver,
+  unreachableReceivers,
   uniqueReceiverName,
   validateConfig,
   withReceiverConfigs,
@@ -503,6 +505,46 @@ describe("validateConfig", () => {
       ],
     }
     expect(validateConfig(config)["route.receiver"]).toBeTruthy()
+  })
+})
+
+describe("unreachableReceivers", () => {
+  const telegramBot = { name: "kubehub-telegram-bot", telegram_configs: [{ chat_id: 8473039337 }] }
+  const slackBot = { name: "kubehub-slack-bot", slack_configs: [{ channel: "#general", send_resolved: true }] }
+
+  it("flags kubehub-telegram-bot when the root is kubehub-slack-bot and there are no child routes", () => {
+    const unreachable = unreachableReceivers({
+      route: {
+        receiver: "kubehub-slack-bot",
+        group_by: ["alertname"],
+        group_wait: "30s",
+        group_interval: "5m",
+        repeat_interval: "4h",
+      },
+      receivers: [telegramBot, slackBot],
+    })
+    expect(unreachable.map((r) => r.name)).toEqual(["kubehub-telegram-bot"])
+  })
+
+  it("collects root and nested child route receiver names", () => {
+    const route = {
+      receiver: "kubehub-slack-bot",
+      routes: [{ routes: [{ receiver: "kubehub-telegram-bot" }] }],
+    }
+    expect(routeReceiverNames(route)).toEqual(["kubehub-slack-bot", "kubehub-telegram-bot"])
+    expect(unreachableReceivers({ route, receivers: [telegramBot, slackBot] })).toEqual([])
+  })
+
+  it("never flags a sole receiver", () => {
+    expect(unreachableReceivers({ route: {}, receivers: [slackBot] })).toEqual([])
+    expect(
+      unreachableReceivers({ route: { receiver: "gone" }, receivers: [slackBot] }),
+    ).toEqual([])
+  })
+
+  it("flags every named receiver when no route points anywhere", () => {
+    const unreachable = unreachableReceivers({ route: {}, receivers: [telegramBot, slackBot] })
+    expect(unreachable.map((r) => r.name)).toEqual(["kubehub-telegram-bot", "kubehub-slack-bot"])
   })
 })
 

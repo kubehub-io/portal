@@ -49,6 +49,7 @@ import {
   removeSlackBotReceiver,
   sanitizeConfig,
   uniqueReceiverName,
+  unreachableReceivers,
   validateConfig,
   withReceiverConfigs,
   type ConfigErrors,
@@ -768,6 +769,10 @@ function ConfigEditor({
   // there is nothing to route to yet. Receiver editing and add/remove
   // controls stay visible in every mode.
   const showRouting = (draft.receivers ?? []).length > 1
+  // Non-blocking warning data: receivers no route points at receive
+  // nothing, however they are configured. The sole receiver in
+  // single-receiver mode is the auto-pointed root, never unreachable.
+  const unreachable = unreachableReceivers(draft)
 
   return (
     <div className="space-y-6">
@@ -874,8 +879,18 @@ function ConfigEditor({
       <section className="space-y-3 rounded-md border p-4">
         <div>
           <h3 className="text-sm font-semibold">Route</h3>
-          <p className="text-xs text-muted-foreground">How alerts are grouped and which receiver is notified first</p>
+          <p className="text-xs text-muted-foreground">How alerts are grouped and which receiver unmatched alerts are sent to</p>
         </div>
+        {unreachable.length > 0 && (
+          <p
+            role="alert"
+            className="rounded-md border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-sm text-yellow-700 dark:text-yellow-400"
+          >
+            {unreachable.map((r) => r.name?.trim()).join(", ")} will not receive alerts because no route points to{" "}
+            {unreachable.length === 1 ? "it" : "them"}. Alerts go to the root receiver (
+            {draft.route.receiver?.trim() || "none set"}) unless a child route matches.
+          </p>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <Label className="text-xs text-muted-foreground">Receiver</Label>
@@ -929,7 +944,7 @@ function ConfigEditor({
         <div className="flex flex-wrap items-end gap-2">
           <div>
             <h3 className="text-sm font-semibold">Receivers</h3>
-            <p className="text-xs text-muted-foreground">Where notifications are delivered</p>
+            <p className="text-xs text-muted-foreground">Destinations that routes can send alerts to</p>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <Select value={newType} onValueChange={(v) => setNewType(v as ReceiverType)}>

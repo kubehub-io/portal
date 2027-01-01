@@ -229,6 +229,35 @@ export function ensureRouteReceiver(config: AlertmanagerConfig): AlertmanagerCon
   return { ...config, route, receivers }
 }
 
+/** Every receiver name referenced by a route tree (root plus child routes, recursively). */
+export function routeReceiverNames(route?: AlertmanagerRoute): string[] {
+  if (!route) return []
+  const names: string[] = []
+  const own = route.receiver?.trim()
+  if (own) names.push(own)
+  for (const child of route.routes ?? []) {
+    names.push(...routeReceiverNames(child))
+  }
+  return names
+}
+
+/**
+ * Receivers no route points at. Configuring a receiver alone does not
+ * route alerts to it: the root receiver gets alerts not matched by a
+ * child route, so an unreferenced receiver silently receives nothing.
+ * A sole receiver is never unreachable (it is auto-pointed as root on
+ * save), and unnamed receivers are skipped (they cannot be referenced).
+ */
+export function unreachableReceivers(config: AlertmanagerConfig): AlertmanagerReceiver[] {
+  const receivers = config.receivers ?? []
+  if (receivers.length <= 1) return []
+  const referenced = new Set(routeReceiverNames(config.route))
+  return receivers.filter((r) => {
+    const name = r.name?.trim()
+    return Boolean(name) && !referenced.has(name as string)
+  })
+}
+
 export function normalizeConfig(config?: AlertmanagerConfig): AlertmanagerConfig {
   const receivers = (config?.receivers ?? []).map((r) => ({ ...r }))
   const route = normalizeRoute(config?.route)
