@@ -60,6 +60,14 @@ function renderForm() {
   return render(<NotificationSettingsForm />, { wrapper })
 }
 
+/** Find a status badge scoped to the Slack section (Telegram uses the same Connected vocabulary). */
+async function findSlackStatus(text: string) {
+  const heading = await screen.findByRole("heading", { name: "Slack" })
+  const section = heading.closest("section")
+  expect(section).toBeTruthy()
+  return within(section as HTMLElement).findByText(text)
+}
+
 beforeEach(() => {
   getConfigMock.mockReset()
   getLinkedMock.mockReset()
@@ -93,7 +101,7 @@ describe("Slack connect button", () => {
   it("shows Connect Slack when not installed and opens the returned URL in a new tab", async () => {
     renderForm()
 
-    expect(await screen.findByText("Not connected")).toBeInTheDocument()
+    expect(await findSlackStatus("Not connected")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /connect slack/i }))
 
     await waitFor(() =>
@@ -117,7 +125,7 @@ describe("Slack connect button", () => {
     startSlackConnectMock.mockRejectedValue(new Error("internal secret detail"))
     renderForm()
 
-    expect(await screen.findByText("Not connected")).toBeInTheDocument()
+    expect(await findSlackStatus("Not connected")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /connect slack/i }))
 
     expect(
@@ -131,10 +139,36 @@ describe("Slack connect button", () => {
     vi.mocked(window.open).mockImplementation(() => null)
     renderForm()
 
-    expect(await screen.findByText("Not connected")).toBeInTheDocument()
+    expect(await findSlackStatus("Not connected")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /connect slack/i }))
 
     expect(await screen.findByText(/allow pop-ups/i)).toBeInTheDocument()
+  })
+})
+
+describe("unified Connected wording", () => {
+  it("uses Not connected for both Telegram and Slack when neither is connected", async () => {
+    renderForm()
+
+    expect(await screen.findByDisplayValue("teams")).toBeInTheDocument()
+    expect(screen.getAllByText("Not connected")).toHaveLength(2)
+    expect(screen.queryByText("Linked")).not.toBeInTheDocument()
+    expect(screen.queryByText("Not linked")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /connect telegram/i })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /connect slack/i })).toBeInTheDocument()
+  })
+
+  it("uses Connected for both Telegram and Slack when both are connected", async () => {
+    getLinkedMock.mockResolvedValue(true)
+    getSlackInstalledMock.mockResolvedValue(true)
+    renderForm()
+
+    expect(await screen.findByDisplayValue("teams")).toBeInTheDocument()
+    expect(screen.getAllByText("Connected")).toHaveLength(2)
+    expect(screen.queryByText("Linked")).not.toBeInTheDocument()
+    expect(screen.queryByText("Not linked")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^unlink$/i })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /unlink slack/i })).toBeInTheDocument()
   })
 })
 
@@ -177,7 +211,7 @@ describe("Slack landing banner", () => {
   it("shows no banner and does not touch the URL without a slack flag", async () => {
     renderForm()
 
-    expect(await screen.findByText("Not connected")).toBeInTheDocument()
+    expect(await findSlackStatus("Not connected")).toBeInTheDocument()
     expect(navMocks.replace).not.toHaveBeenCalled()
   })
 })
@@ -268,7 +302,7 @@ describe("kubehub-slack-bot telegram cleanup", () => {
     // No merged "Telegram, Slack" badge, and the Telegram layout renders
     // only on the telegram bot card, not on the seeded Slack receiver.
     expect(screen.queryByText("Telegram, Slack")).not.toBeInTheDocument()
-    expect(screen.getAllByText(/linked private Telegram chat/i)).toHaveLength(1)
+    expect(screen.getAllByText(/connected private Telegram chat/i)).toHaveLength(1)
     expect(screen.getByPlaceholderText("#alerts")).toBeInTheDocument()
   })
 
@@ -289,7 +323,7 @@ describe("kubehub-slack-bot telegram cleanup", () => {
 
     expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
     expect(screen.queryByText("Telegram, Slack")).not.toBeInTheDocument()
-    expect(screen.getAllByText(/linked private Telegram chat/i)).toHaveLength(1)
+    expect(screen.getAllByText(/connected private Telegram chat/i)).toHaveLength(1)
     // Cleaning saved state is a pending change, so Save persists it.
     expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /^save$/i })).not.toBeDisabled()
@@ -345,7 +379,7 @@ describe("owner config fixture: root slack bot, telegram bot unrouted", () => {
 
     expect(await screen.findByDisplayValue("#general")).toBeInTheDocument()
     expect(screen.queryByText("Telegram, Slack")).not.toBeInTheDocument()
-    expect(screen.getAllByText(/linked private Telegram chat/i)).toHaveLength(1)
+    expect(screen.getAllByText(/connected private Telegram chat/i)).toHaveLength(1)
     expect(screen.getByRole("heading", { name: "Route" })).toBeInTheDocument()
     expect(screen.getByText(/kubehub-telegram-bot will not receive alerts/i)).toBeInTheDocument()
     expect(screen.getByText(/no route points to it/i)).toBeInTheDocument()
@@ -609,7 +643,7 @@ describe("Slack unlink", () => {
     fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
 
     await waitFor(() => expect(createSlackUnlinkMock).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText("Not connected")).toBeInTheDocument()
+    expect(await findSlackStatus("Not connected")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /connect slack/i })).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.queryByDisplayValue("kubehub-slack-bot")).not.toBeInTheDocument(),
@@ -640,7 +674,7 @@ describe("Slack unlink", () => {
     const dialogEl = await screen.findByRole("dialog")
     fireEvent.click(within(dialogEl).getByRole("button", { name: /^unlink$/i }))
 
-    await screen.findByText("Not connected")
+    await findSlackStatus("Not connected")
     await waitFor(() =>
       expect(screen.queryByDisplayValue("kubehub-slack-bot")).not.toBeInTheDocument(),
     )

@@ -116,9 +116,9 @@ export function TelegramLinkDialog({ open, onOpenChange }: TelegramLinkDialogPro
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Link Telegram</DialogTitle>
+          <DialogTitle>Connect Telegram</DialogTitle>
           <DialogDescription>
-            Link your private Telegram chat to receive alerts. Group chats don&apos;t work —
+            Connect your private Telegram chat to receive alerts. Group chats don&apos;t work —
             open a private chat with the bot instead.
           </DialogDescription>
         </DialogHeader>
@@ -126,12 +126,12 @@ export function TelegramLinkDialog({ open, onOpenChange }: TelegramLinkDialogPro
         {createLink.isPending ? (
           <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Generating your link code…
+            Generating your connection code…
           </div>
         ) : createLink.isError ? (
           <div className="space-y-3">
             <p className="text-sm text-destructive">
-              Couldn&apos;t start Telegram linking. Please try again.
+              Couldn&apos;t start Telegram connection. Please try again.
             </p>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -145,7 +145,7 @@ export function TelegramLinkDialog({ open, onOpenChange }: TelegramLinkDialogPro
             <div role="status" aria-live="polite" className="space-y-2">
               <p className="flex items-center gap-2 text-sm font-medium">
                 <CheckCircle className="h-5 w-5 text-green-500" />
-                Telegram linked. The bot confirmed in your chat, and alerts will be sent there.
+                Telegram connected. The bot confirmed in your chat, and alerts will be sent there.
               </p>
             </div>
             <DialogFooter>
@@ -155,7 +155,7 @@ export function TelegramLinkDialog({ open, onOpenChange }: TelegramLinkDialogPro
         ) : setupUnavailable ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              Telegram linking isn&apos;t available yet. Please ask your administrator to finish
+              Telegram connection isn&apos;t available yet. Please ask your administrator to finish
               setting it up, then try again.
             </p>
             <DialogFooter>
@@ -168,7 +168,7 @@ export function TelegramLinkDialog({ open, onOpenChange }: TelegramLinkDialogPro
         ) : link && expired ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              This link code has expired. Generate a new code to link Telegram.
+              This connection code has expired. Generate a new code to connect Telegram.
             </p>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -197,7 +197,7 @@ export function TelegramLinkDialog({ open, onOpenChange }: TelegramLinkDialogPro
               <div className="flex items-center gap-2">
                 <Input
                   id="telegram-link-code"
-                  aria-label="Telegram linking code"
+                  aria-label="Telegram connection code"
                   readOnly
                   value={link.code}
                   className="h-8 font-mono text-xs"

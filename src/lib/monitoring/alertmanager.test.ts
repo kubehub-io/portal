@@ -390,7 +390,7 @@ describe("validateConfig", () => {
   it("rejects an empty telegram entry with no linked chat id and no bot token requirement", () => {
     const config = sanitizeConfig({ route: {}, receivers: [{ name: "t", telegram_configs: [{}] }] })
     const errors = validateConfig(config)
-    expect(errors["receivers.0.telegram.0.chat_id"]).toBeTruthy()
+    expect(errors["receivers.0.telegram.0.chat_id"]).toMatch(/not connected — connect telegram/i)
     expect(errors["receivers.0.telegram.0.bot_token"]).toBeUndefined()
   })
 

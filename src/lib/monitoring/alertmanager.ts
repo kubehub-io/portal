@@ -16,7 +16,7 @@ export const RECEIVER_TYPES: { id: ReceiverType; label: string; description: str
   {
     id: "telegram",
     label: "Telegram",
-    description: "Send alerts to a linked private Telegram chat",
+    description: "Send alerts to a connected private Telegram chat",
   },
   {
     id: "slack",
@@ -500,7 +500,7 @@ export function validateConfig(config: AlertmanagerConfig, options: ValidateConf
             // Telegram is linked server-side (see the Telegram section); a
             // manually added empty entry has no chat_id and must not save.
             if (!isValidChatId(entry.chat_id)) {
-              errors[`${base}.chat_id`] = "Telegram is not linked — link Telegram to finish setup"
+              errors[`${base}.chat_id`] = "Telegram is not connected — connect Telegram to finish setup"
             }
             break
           case "slack": {

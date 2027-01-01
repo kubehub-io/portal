@@ -101,7 +101,7 @@ describe("TelegramLinkDialog", () => {
     expect(openLink).toHaveAttribute("href", `https://t.me/kubehub_mock_bot?start=${CODE}`)
     expect(openLink).toHaveAttribute("target", "_blank")
     expect(openLink).toHaveAttribute("rel", "noreferrer")
-    expect(screen.getByLabelText(/telegram linking code/i)).toHaveValue(CODE)
+    expect(screen.getByLabelText(/telegram connection code/i)).toHaveValue(CODE)
     expect(document.body.textContent).toContain("@kubehub_mock_bot")
     expect(document.body.textContent).toContain(`/start ${CODE}`)
     expect(screen.getByText(/expires at/i)).toBeInTheDocument()
@@ -123,7 +123,7 @@ describe("TelegramLinkDialog", () => {
     createLinkMock.mockResolvedValue(linkResponse({ bot_username: "kubehub_mock_bot" }))
     renderDialog()
 
-    expect(await screen.findByLabelText(/telegram linking code/i)).toHaveValue(CODE)
+    expect(await screen.findByLabelText(/telegram connection code/i)).toHaveValue(CODE)
     expect(screen.queryByRole("link", { name: /open telegram/i })).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain("t.me")
     expect(document.body.textContent).toContain("@kubehub_mock_bot")
@@ -135,7 +135,7 @@ describe("TelegramLinkDialog", () => {
 
     expect(await screen.findByText(/isn.t available yet/i)).toBeInTheDocument()
     expect(screen.getByText(/ask your administrator/i)).toBeInTheDocument()
-    expect(screen.queryByLabelText(/telegram linking code/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/telegram connection code/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/botfather|bot token|chat id/i)).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument()
   })
@@ -146,11 +146,12 @@ describe("TelegramLinkDialog", () => {
       .mockResolvedValue(linkResponse({ bot_username: "kubehub_mock_bot" }))
     renderDialog()
 
-    expect(await screen.findByText(/couldn.t start telegram linking\. please try again\./i)).toBeInTheDocument()
+    expect(await screen.findByText(/couldn.t start telegram connection\. please try again\./i)).toBeInTheDocument()
+    expect(screen.getByText(/^Connect Telegram$/)).toBeInTheDocument()
     expect(document.body.textContent).not.toContain("internal error")
 
     fireEvent.click(screen.getByRole("button", { name: /retry/i }))
-    expect(await screen.findByLabelText(/telegram linking code/i)).toHaveValue(CODE)
+    expect(await screen.findByLabelText(/telegram connection code/i)).toHaveValue(CODE)
     expect(createLinkMock).toHaveBeenCalledTimes(2)
   })
 
@@ -169,7 +170,7 @@ describe("TelegramLinkDialog", () => {
     expect(await screen.findByText(/has expired/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /generate new code/i }))
 
-    expect(await screen.findByLabelText(/telegram linking code/i)).toHaveValue(freshCode)
+    expect(await screen.findByLabelText(/telegram connection code/i)).toHaveValue(freshCode)
     expect(createLinkMock).toHaveBeenCalledTimes(2)
   })
 
@@ -184,12 +185,12 @@ describe("TelegramLinkDialog", () => {
     getLinkedMock.mockResolvedValueOnce(false).mockResolvedValue(true)
     const onOpenChange = renderDialog()
 
-    await screen.findByLabelText(/telegram linking code/i)
+    await screen.findByLabelText(/telegram connection code/i)
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_500)
     })
-    expect(await screen.findByText(/telegram linked\. the bot confirmed/i)).toBeInTheDocument()
+    expect(await screen.findByText(/telegram connected\. the bot confirmed/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: /done/i }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -206,7 +207,7 @@ describe("NotificationSettingsForm telegram unlink", () => {
     })
     render(<NotificationSettingsForm />, { wrapper })
 
-    expect(await screen.findByText("Linked")).toBeInTheDocument()
+    expect(await screen.findByText("Connected")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /^unlink$/i }))
 
     const dialog = await screen.findByText("Stop sending alerts to this Telegram chat?")

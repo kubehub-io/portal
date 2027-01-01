@@ -175,8 +175,8 @@ function TelegramLayout({ value, onChange, errors, errorBase }: EntryProps) {
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
         {linked
-          ? "Alerts are sent to the linked private Telegram chat. Use the Telegram section above to link or unlink."
-          : "Not linked yet. Use the Telegram section above to link your private Telegram chat."}
+          ? "Alerts are sent to the connected private Telegram chat. Use the Telegram section above to connect or unlink."
+          : "Not connected yet. Use the Telegram section above to connect your private Telegram chat."}
       </p>
       <FieldError>{errors[`${errorBase}.chat_id`]}</FieldError>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -956,14 +956,14 @@ function ConfigEditor({
               {telegramLinkedQuery.isLoading ? (
                 <Badge variant="outline">Checking…</Badge>
               ) : telegramLinked ? (
-                <Badge variant="success">Linked</Badge>
+                <Badge variant="success">Connected</Badge>
               ) : (
-                <Badge variant="secondary">Not linked</Badge>
+                <Badge variant="secondary">Not connected</Badge>
               )}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              Link your private Telegram chat to receive alerts there. Group chats aren&apos;t
-              supported — the bot confirms in your private chat once linked.
+              Connect your private Telegram chat to receive alerts there. Group chats aren&apos;t
+              supported — the bot confirms in your private chat once connected.
               {telegramLinked &&
                 " You can also send /stop to the bot in Telegram anytime to stop alerts immediately."}
             </p>
@@ -975,7 +975,7 @@ function ConfigEditor({
               </Button>
             ) : (
               <Button size="sm" onClick={() => setLinkDialogOpen(true)} disabled={telegramLinkedQuery.isLoading}>
-                Link Telegram
+                Connect Telegram
               </Button>
             )}
           </div>
@@ -1205,7 +1205,7 @@ function ConfigEditor({
           <DialogHeader>
             <DialogTitle>Stop sending alerts to this Telegram chat?</DialogTitle>
             <DialogDescription>
-              This unlinks your private Telegram chat from alerts. You can link Telegram again at
+              This unlinks your private Telegram chat from alerts. You can connect Telegram again at
               any time. You can also send /stop to the bot in Telegram anytime to stop alerts
               immediately.
             </DialogDescription>
