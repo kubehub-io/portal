@@ -595,6 +595,59 @@ describe("child routes (continue/matchers)", () => {
     expect(validateConfig(sanitized, { slackInstalled: true })).toEqual({})
   })
 
+  it("keeps matchers off the root route at normalize and sanitize, preserving child matchers", () => {
+    const withRootMatchers: AlertmanagerConfig = {
+      route: {
+        receiver: "kubehub-slack-bot",
+        matchers: ['severity="critical"'],
+        match: { team: "ops" },
+        match_re: { alertname: ".*Down" },
+        routes: [
+          { receiver: "kubehub-telegram-bot", matchers: ['severity="critical"'], continue: true },
+        ],
+      },
+      receivers: bothConfig().receivers,
+    }
+    const normalized = normalizeConfig(withRootMatchers)
+    expect(normalized.route.matchers).toBeUndefined()
+    expect(normalized.route.match).toBeUndefined()
+    expect(normalized.route.match_re).toBeUndefined()
+    expect(normalized.route.routes?.[0].matchers).toEqual(['severity="critical"'])
+
+    const sanitized = sanitizeConfig(withRootMatchers)
+    expect(sanitized.route.matchers).toBeUndefined()
+    expect(sanitized.route.match).toBeUndefined()
+    expect(sanitized.route.match_re).toBeUndefined()
+    expect(sanitized.route.routes?.[0]).toEqual({
+      receiver: "kubehub-telegram-bot",
+      matchers: ['severity="critical"'],
+      continue: true,
+    })
+  })
+
+  it("flags matchers on the raw root route in validation", () => {
+    const errors = validateConfig(
+      {
+        route: {
+          receiver: "kubehub-slack-bot",
+          matchers: ['severity="critical"'],
+          match: { team: "ops" },
+        },
+        receivers: bothConfig().receivers,
+      },
+      { slackInstalled: true },
+    )
+    expect(errors["route.matchers"]).toBeTruthy()
+    expect(errors["route.match"]).toBeTruthy()
+    // Empty root matchers/match are the match-all form, not an error.
+    expect(
+      validateConfig(
+        { route: { receiver: "kubehub-slack-bot", matchers: [], match: {} }, receivers: bothConfig().receivers },
+        { slackInstalled: true },
+      ),
+    ).toEqual({})
+  })
+
   it("omits empty matchers instead of sending an empty list", () => {
     const sanitized = sanitizeConfig({
       route: { receiver: "a", routes: [{ receiver: "b", matchers: ["", "   "] }] },

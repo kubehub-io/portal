@@ -290,14 +290,23 @@ export function isValidMatcher(value: unknown): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*(?:\s*(?:=~|!~|!=|=)\s*(?:"(?:[^"\\]|\\.)*"|[^\s"]+))?$/.test(matcher)
 }
 
-/** Rewrite every route node's matchers to string form, preserving all other fields. */
-function normalizeRouteTree(route: AlertmanagerRoute): AlertmanagerRoute {
+/**
+ * Rewrite every route node's matchers to string form, preserving all
+ * other fields. The root node is the exception: it must match all
+ * alerts, so any matchers/match/match_re served on it are dropped at
+ * seed (children carry matchers+continue, never the root).
+ */
+function normalizeRouteTree(route: AlertmanagerRoute, isRoot = true): AlertmanagerRoute {
   const next: AlertmanagerRoute = { ...route }
-  if (Array.isArray(next.matchers)) {
+  if (isRoot) {
+    delete next.matchers
+    delete next.match
+    delete next.match_re
+  } else if (Array.isArray(next.matchers)) {
     next.matchers = next.matchers.map((m) => matcherEntryToString(m)) as string[]
   }
   if (Array.isArray(next.routes)) {
-    next.routes = next.routes.map(normalizeRouteTree)
+    next.routes = next.routes.map((child) => normalizeRouteTree(child, false))
   }
   return next
 }
@@ -309,15 +318,22 @@ function normalizeRouteTree(route: AlertmanagerRoute): AlertmanagerRoute {
  * converted to strings, and every other field present on the node —
  * timing/grouping overrides, legacy match/match_re, labels, time
  * intervals, nested routes and unknown served fields — is preserved
- * exactly; nothing is forced into child routes.
+ * exactly; nothing is forced into child routes. The root node must
+ * match all alerts, so matchers/match/match_re are stripped from it
+ * (isRoot) rather than sent.
  */
-function sanitizeRoute(route: AlertmanagerRoute): AlertmanagerRoute {
+function sanitizeRoute(route: AlertmanagerRoute, isRoot = false): AlertmanagerRoute {
   const next: AlertmanagerRoute = { ...route }
+  if (isRoot) {
+    delete next.matchers
+    delete next.match
+    delete next.match_re
+  }
   if (typeof next.receiver === "string") {
     next.receiver = next.receiver.trim()
     if (next.receiver === "") delete next.receiver
   }
-  if (Array.isArray(next.matchers)) {
+  if (!isRoot && Array.isArray(next.matchers)) {
     const cleaned = next.matchers
       .map((m) => {
         const converted = matcherEntryToString(m)
@@ -342,7 +358,7 @@ function sanitizeRoute(route: AlertmanagerRoute): AlertmanagerRoute {
   }
   if (typeof next.continue !== "boolean") delete next.continue
   if (Array.isArray(next.routes)) {
-    const cleaned = next.routes.map(sanitizeRoute)
+    const cleaned = next.routes.map((child) => sanitizeRoute(child, false))
     if (cleaned.length > 0) next.routes = cleaned
     else delete next.routes
   }
@@ -423,7 +439,7 @@ export function sanitizeConfig(config: AlertmanagerConfig): AlertmanagerConfig {
     .filter((receiver) => receiverTypes(receiver).length > 0)
     .map((receiver) => ({ ...receiver, name: receiver.name?.trim() }))
 
-  const route = sanitizeRoute(normalizeRoute(config.route))
+  const route = sanitizeRoute(normalizeRoute(config.route), true)
   if (typeof route.receiver === "string") route.receiver = route.receiver.trim()
   if (isEmptyValue(route.receiver)) delete route.receiver
   if (!route.group_by || route.group_by.length === 0) delete route.group_by
@@ -547,6 +563,20 @@ export function validateConfig(config: AlertmanagerConfig, options: ValidateConf
         errors[`${path}.receiver`] = "Select a receiver for this policy"
       } else if (!receiverNameSet.has(childReceiver)) {
         errors[`${path}.receiver`] = "Policy receiver must point at an existing receiver"
+      }
+    } else {
+      // The root route must match all alerts; matchers live on children.
+      // (Sanitize strips these before save, so the form never sends them;
+      // a raw config carrying them is flagged here rather than at Mimir
+      // load time, where the backend would only fall back silently.)
+      if (Array.isArray(route.matchers) && route.matchers.length > 0) {
+        errors[`${path}.matchers`] = "Root route must match all alerts — remove its matchers"
+      }
+      for (const field of ["match", "match_re"] as const) {
+        const value = route[field]
+        if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length > 0) {
+          errors[`${path}.${field}`] = "Root route must match all alerts — remove its legacy matchers"
+        }
       }
     }
     if (route.matchers !== undefined) {
